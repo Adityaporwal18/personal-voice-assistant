@@ -21,6 +21,7 @@ class Responder:
         self.speaker = speaker
         self._stop = threading.Event()
         self.on_stop = []          # extra things to do on stop, such as silencing the speakers
+        self.was_stopped = False   # True when the last reply was cut off by the user
 
     def stop(self) -> None:
         """Cut the current reply off mid-sentence."""
@@ -92,7 +93,7 @@ class Responder:
             else:
                 time.sleep(0.03)
 
-        stopped = self._stop.is_set()
+        stopped = self.was_stopped = self._stop.is_set()
         if stopped:
             cancelled.set()
             if speech:

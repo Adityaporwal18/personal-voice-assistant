@@ -22,9 +22,10 @@ from .. import prompts
 from ..types import Source
 from .io import DONE_SOUND, WAKE_SOUND, Mic, Player, loudness, to_float, tone
 from .respond import Responder
-from .vad import Endpointer
+from .vad import Endpointer, EnergyVad
 
 LAPTOP = "laptop"
+QUESTION_WAIT = 8.0      # shortest wait for the answer to a "yes or no" question
 
 
 class VoiceLoop:
@@ -42,7 +43,7 @@ class VoiceLoop:
         self._thread: threading.Thread | None = None
         self._talk = threading.Event()      # push-to-talk was pressed
         self._cancel_listen = threading.Event()
-        self._follow_up = False             # listen again without the wake phrase
+        self._follow_up = 0.0               # seconds to listen again without the wake phrase
         self._noise = 150.0                 # how loud the quiet room is
         self._zero_frames = 0
         self.silent = False                 # True when the microphone gives only zeros
@@ -78,9 +79,11 @@ class VoiceLoop:
     def _run(self) -> None:
         while self._running:
             try:
-                if not self._wait_for_trigger():
+                trigger = self._wait_for_trigger()
+                if trigger is None:
                     continue
-                audio = self._record()
+                audio = self._record(follow_up=self._follow_up if trigger == "follow" else 0.0)
+                self._follow_up = 0.0
                 if audio is not None:
                     self._handle(audio)
             except Exception as exc:   # keep the loop alive whatever happens
@@ -89,16 +92,19 @@ class VoiceLoop:
             finally:
                 self.core.set_state("idle", LAPTOP)
 
-    def _wait_for_trigger(self) -> bool:
-        """Block until the wake phrase is heard or push-to-talk is pressed."""
-        if self._follow_up:
-            self._follow_up = False
-            return True
+    def _wait_for_trigger(self) -> str | None:
+        """Block until the wake phrase is heard or push-to-talk is pressed.
+
+        Returns "wake", "talk", or "follow" when the assistant should simply
+        keep listening after its own reply.
+        """
+        if self._follow_up > 0:
+            return "follow"
         quiet_frames = 0
         while self._running:
             if self._talk.is_set():
                 self._talk.clear()
-                return True
+                return "talk"
             frame = self.mic.read(timeout=0.2)
             if frame is None:
                 continue
@@ -123,20 +129,31 @@ class VoiceLoop:
                 if heard == "stop" and self.core.state != "idle":
                     self.responder.stop()      # a typed command's reply is being spoken
                 elif heard == "wake" and self.core.state == "idle":
-                    return True
-        return False
+                    return "wake"
+        return None
 
-    def _record(self) -> np.ndarray | None:
-        """Record one command. Returns float samples, or None if nobody spoke."""
-        self.core.events.publish("wake")
-        # The wake sound plays while recording has already begun, so a command
-        # spoken right after the wake phrase is not cut off at the start.
-        threading.Thread(target=self.player.play, args=(tone(WAKE_SOUND), 24000),
-                         daemon=True).start()
+    def _record(self, follow_up: float = 0.0) -> np.ndarray | None:
+        """Record one command. Returns float samples, or None if nobody spoke.
+
+        follow_up: when above zero, this is the quiet listening right after a
+        reply. It waits that many seconds, plays no sounds, and goes back to
+        idle silently if the user says nothing more.
+        """
+        settings = self.core.settings
+        if not follow_up:
+            self.core.events.publish("wake")
+            # The wake sound plays while recording has already begun, so a command
+            # spoken right after the wake phrase is not cut off at the start.
+            threading.Thread(target=self.player.play, args=(tone(WAKE_SOUND), 24000),
+                             daemon=True).start()
         self.core.set_state("listening", LAPTOP)
         self._talk.clear()
         self._cancel_listen.clear()
-        endpointer = Endpointer(noise=self._noise, ignore_first=0.35)
+        endpointer = Endpointer(
+            EnergyVad(self._noise),
+            silence_after=float(settings.get("end_silence_s")),
+            start_timeout=follow_up or float(settings.get("listen_start_s")),
+            ignore_first=0.35)
         last_level = 0.0
         while self._running:
             frame = self.mic.read(timeout=0.5)
@@ -149,7 +166,9 @@ class VoiceLoop:
                     "level", level=min(1.0, loudness(frame) / 4000.0))
             result = endpointer.feed(frame)
             if result == "timeout" or self._cancel_listen.is_set():
-                self.player.play(tone(DONE_SOUND), 24000)
+                if not follow_up:
+                    # Nobody spoke: a soft sound says "I stopped listening".
+                    self.player.play(tone(DONE_SOUND), 24000)
                 return None
             if result == "done" or self._talk.is_set():
                 self._talk.clear()
@@ -181,8 +200,13 @@ class VoiceLoop:
         reply = self.responder.respond(text, source, self.player.play, timing, started,
                                        poll=self._poll_for_stop)
         self.mic.drain()                      # forget the echo of our own voice
-        if reply is not None and reply.pending:
-            self._follow_up = True            # listen for the "yes" or "no" right away
+        if reply is None or self.responder.was_stopped:
+            return
+        # Keep listening for a moment, so a follow-up needs no wake phrase.
+        self._follow_up = float(core.settings.get("followup_s"))
+        if reply.pending:
+            # A "yes or no" question is waiting: always listen for the answer.
+            self._follow_up = max(self._follow_up, QUESTION_WAIT)
 
     def _poll_for_stop(self) -> bool:
         """Called while thinking and speaking: True if "<name> stop" was heard."""

@@ -15,7 +15,7 @@ from assistant.audio import models
 from assistant.audio.io import FRAME, decode, resample, to_wav
 from assistant.audio.loop import VoiceLoop
 from assistant.audio.tts import SpeechQueue, clean
-from assistant.audio.vad import Endpointer
+from assistant.audio.vad import Endpointer, EnergyVad
 from assistant.providers.base import Decision
 
 from .fakes import call
@@ -92,7 +92,7 @@ def make_loop(data_dir, heard="open chrome", decide=None, reply="Chrome is open.
 # --- finding the end of speech -------------------------------------------------
 
 def test_recording_stops_after_a_pause():
-    endpointer = Endpointer(noise=50)
+    endpointer = Endpointer(EnergyVad(50), silence_after=0.9)
     results = [endpointer.feed(f) for f in quiet(3) + loud(10) + quiet(12)]
     assert results[0] == "wait" and "speech" in results and results[-1] == "done"
     # The recording keeps the speech and a little quiet before it.
@@ -100,19 +100,19 @@ def test_recording_stops_after_a_pause():
 
 
 def test_recording_gives_up_when_nobody_speaks():
-    endpointer = Endpointer(noise=50, start_timeout=1.0)
+    endpointer = Endpointer(EnergyVad(50), start_timeout=1.0)
     results = [endpointer.feed(f) for f in quiet(15)]
     assert results[-1] == "timeout"
 
 
 def test_recording_has_a_maximum_length():
-    endpointer = Endpointer(noise=50, max_seconds=2.0)
+    endpointer = Endpointer(EnergyVad(50), max_seconds=2.0)
     results = [endpointer.feed(f) for f in loud(30)]
     assert "done" in results
 
 
 def test_one_loud_click_does_not_start_recording():
-    endpointer = Endpointer(noise=50, start_timeout=1.0)
+    endpointer = Endpointer(EnergyVad(50), start_timeout=1.0)
     results = [endpointer.feed(f) for f in quiet(2) + loud(1) + quiet(12)]
     assert "speech" not in results
 
@@ -193,7 +193,7 @@ def test_a_spoken_command_runs_and_is_spoken_back(data_dir, monkeypatch, tmp_pat
 
 
 def test_recording_from_the_microphone(data_dir):
-    mic = FakeMic(quiet(2) + loud(8) + quiet(14))
+    mic = FakeMic(quiet(2) + loud(8) + quiet(22))
     core, loop, events = make_loop(data_dir, mic=mic)
     audio = loop._record()
     assert audio is not None and audio.dtype == np.float32 and len(audio) > 8 * FRAME
@@ -202,8 +202,106 @@ def test_recording_from_the_microphone(data_dir):
 
 
 def test_silence_after_the_wake_phrase_goes_back_to_idle(data_dir):
-    core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(80)))
+    player = FakePlayer()
+    core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(110)), player=player)
     assert loop._record() is None
+    time.sleep(0.05)
+    assert len(player.played) == 2               # the wake sound, then the soft "I stopped" sound
+
+
+# --- the three waiting times -----------------------------------------------------------
+
+def seconds(frames) -> float:
+    return len(frames) * FRAME / 16000
+
+
+def test_it_waits_eight_seconds_for_the_first_word(data_dir):
+    # The user starts speaking 7.5 seconds after the wake phrase: still heard.
+    late = quiet(94) + loud(8) + quiet(22)
+    assert 7.4 < seconds(quiet(94)) < 8.0
+    core, loop, _ = make_loop(data_dir, mic=FakeMic(late))
+    assert loop._record() is not None
+    # After 8 seconds of nothing, it gives up.
+    core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(102) + loud(8) + quiet(22)))
+    assert loop._record() is None
+
+
+def test_a_short_pause_does_not_end_the_command(data_dir):
+    # Speech, a pause of 1.2 seconds, more speech, then a real stop.
+    pause = quiet(15)
+    assert 1.1 < seconds(pause) < 1.5
+    mic = FakeMic(quiet(2) + loud(6) + pause + loud(6) + quiet(22))
+    core, loop, _ = make_loop(data_dir, mic=mic)
+    audio = loop._record()
+    assert len(audio) >= (6 + 15 + 6) * FRAME     # both halves are in one recording
+    assert len(mic.frames) <= 3                   # and it ended about 1.5 seconds after the last word
+
+
+def test_the_waiting_times_come_from_settings(data_dir):
+    core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(45) + loud(8) + quiet(30)))
+    core.settings.set("listen_start_s", 3.0)
+    assert loop._record() is None                 # 3.6 seconds of quiet is now too long
+
+    mic = FakeMic(quiet(2) + loud(6) + quiet(10) + loud(6) + quiet(30))
+    core, loop, _ = make_loop(data_dir, mic=mic)
+    core.settings.set("end_silence_s", 0.6)
+    audio = loop._record()
+    assert len(audio) < (2 + 6 + 10) * FRAME      # the 0.8 second pause ended it
+
+
+@pytest.mark.parametrize("key, bad", [("listen_start_s", 1.0), ("listen_start_s", 60),
+                                      ("end_silence_s", 0.1), ("followup_s", -1),
+                                      ("followup_s", 99)])
+def test_waiting_times_have_limits(settings, key, bad):
+    from assistant.settings import SettingsError
+
+    with pytest.raises(SettingsError):
+        settings.set(key, bad)
+
+
+def test_after_a_reply_it_keeps_listening_for_a_follow_up(data_dir, monkeypatch, tmp_path):
+    FakeLaptop(monkeypatch, tmp_path)
+    player = FakePlayer()
+    mic = FakeMic()
+    core, loop, events = make_loop(data_dir, heard="open chrome", mic=mic, player=player,
+                                   decide=call("open_app", app="chrome"))
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert loop._follow_up == 6.0
+    assert loop._wait_for_trigger() == "follow"   # no wake phrase needed
+
+    # The follow-up is spoken four seconds later: recorded, with no wake sound.
+    events.clear()
+    before = len(player.played)
+    mic.frames = quiet(50) + loud(8) + quiet(22)
+    assert loop._record(follow_up=loop._follow_up) is not None
+    assert not any(e["type"] == "wake" for e in events) and len(player.played) == before
+
+
+def test_follow_up_listening_ends_quietly(data_dir):
+    player = FakePlayer()
+    core, loop, events = make_loop(data_dir, mic=FakeMic(quiet(90)), player=player)
+    assert loop._record(follow_up=6.0) is None    # six seconds of nothing
+    assert player.played == []                    # no sound: the user did not ask for anything
+    assert len(loop.mic.frames) > 10              # and it did not wait the full eight seconds
+
+
+def test_follow_up_can_be_switched_off(data_dir, monkeypatch, tmp_path):
+    FakeLaptop(monkeypatch, tmp_path)
+    core, loop, _ = make_loop(data_dir, heard="open chrome",
+                              decide=call("open_app", app="chrome"))
+    core.settings.set("followup_s", 0.0)
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert loop._follow_up == 0.0
+
+
+def test_no_follow_up_after_the_reply_was_stopped(data_dir):
+    long_reply = " ".join(f"This is sentence number {n}." for n in range(30))
+    core, loop, _ = make_loop(data_dir, heard="tell me a story",
+                              decide=Decision(text=long_reply),
+                              player=FakePlayer(seconds_per_sound=0.05))
+    threading.Timer(0.2, loop.stop_speaking).start()
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert loop._follow_up == 0.0
 
 
 def test_empty_transcript_is_ignored(data_dir):
@@ -230,7 +328,7 @@ def test_a_question_makes_the_loop_listen_again(data_dir, monkeypatch, tmp_path)
     core, loop, _ = make_loop(data_dir, heard="close chrome",
                               decide=call("close_app", app="chrome"))
     loop._handle(np.zeros(16000, dtype=np.float32))
-    assert loop._follow_up is True               # no wake phrase needed for the yes/no
+    assert loop._follow_up >= 8.0                # no wake phrase needed for the yes/no
     assert "yes or no" in " ".join(loop.speaker.said)
 
 
@@ -269,7 +367,7 @@ class FakeWake:
 def test_wake_phrase_starts_listening(data_dir):
     core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(5) + loud(1)))
     loop.wake = FakeWake()
-    assert loop._wait_for_trigger() is True
+    assert loop._wait_for_trigger() == "wake"
 
 
 def test_wake_phrase_can_be_switched_off(data_dir):
@@ -277,13 +375,13 @@ def test_wake_phrase_can_be_switched_off(data_dir):
     loop.wake = FakeWake()
     core.settings.set("wake_enabled", False)
     threading.Timer(0.15, lambda: setattr(loop, "_running", False)).start()
-    assert loop._wait_for_trigger() is False and loop.wake.fed == 0
+    assert loop._wait_for_trigger() is None and loop.wake.fed == 0
 
 
 def test_push_to_talk_works_without_the_wake_phrase(data_dir):
     core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(50)))
     loop.push_to_talk()
-    assert loop._wait_for_trigger() is True
+    assert loop._wait_for_trigger() == "talk"
 
 
 def test_silent_room_does_not_run_the_spotter(data_dir):

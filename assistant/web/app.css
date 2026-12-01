@@ -360,6 +360,8 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
 
 .field { display: grid; gap: 6px; font-size: 0.86rem; color: var(--muted); }
 .field input[type="text"] { flex: 1; color: var(--text); }
+.field > span:first-child { display: flex; justify-content: space-between; gap: 10px; }
+.field output { color: var(--text); font-family: var(--mono); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .field select { color: var(--text); }
 
 .switch { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-size: 0.9rem; }

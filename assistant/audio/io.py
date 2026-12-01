@@ -152,4 +152,4 @@ def tone(frequencies: list[float], seconds: float = 0.09, rate: int = 24000) -> 
 
 
 WAKE_SOUND = [660.0, 880.0]      # played when the wake phrase is heard
-DONE_SOUND = [520.0]             # played when listening ends with nothing heard
+DONE_SOUND = [520.0, 392.0]      # soft falling notes: listening ended with nothing heard

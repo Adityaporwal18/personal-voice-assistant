@@ -743,7 +743,7 @@ async function loadSecurity() {
     renderSecurity();
     const [devices, activity, data] = await Promise.all([
       api("/api/security/devices"), api("/api/activity"), api("/api/settings")]);
-    $("set-voice_threshold").value = data.settings.voice_threshold;
+    setSliders(data.settings);
     renderDevices(devices);
     $("log-body").innerHTML = activity.actions.map((row) => `
       <tr>
@@ -888,8 +888,7 @@ async function loadSettings() {
     $("set-assistant_name").value = settings.assistant_name;
     $("set-home_city").value = settings.home_city;
     $("set-extra_words").value = settings.extra_words;
-    $("set-voice_speed").value = settings.voice_speed;
-    $("set-wake_sensitivity").value = settings.wake_sensitivity;
+    setSliders(settings);
     $("set-wake_enabled").checked = settings.wake_enabled;
     $("set-phone_access").checked = settings.phone_access;
     for (const key of ["voice_en", "voice_hi"]) {
@@ -964,9 +963,27 @@ document.querySelectorAll(".segmented").forEach((group) => {
 for (const key of ["voice_en", "voice_hi"]) {
   $(`set-${key}`).addEventListener("change", (event) => saveSetting(key, event.target.value));
 }
-for (const key of ["voice_speed", "wake_sensitivity", "voice_threshold"]) {
-  $(`set-${key}`).addEventListener("change", (event) => saveSetting(key, Number(event.target.value)));
+// Every slider saves its setting when released and shows its value while moving.
+function showSliderValue(slider) {
+  const output = $(slider.id.replace("set-", "out-"));
+  if (!output) return;
+  const value = Number(slider.value);
+  output.textContent = value === 0 && slider.dataset.zero ? slider.dataset.zero
+    : `${value}${slider.dataset.unit ? ` ${slider.dataset.unit}` : ""}`;
 }
+
+function setSliders(settings) {
+  document.querySelectorAll('input[type="range"][id^="set-"]').forEach((slider) => {
+    const key = slider.id.slice(4);
+    if (settings[key] !== undefined) slider.value = settings[key];
+    showSliderValue(slider);
+  });
+}
+
+document.querySelectorAll('input[type="range"][id^="set-"]').forEach((slider) => {
+  slider.addEventListener("input", () => showSliderValue(slider));
+  slider.addEventListener("change", () => saveSetting(slider.id.slice(4), Number(slider.value)));
+});
 for (const key of ["wake_enabled", "phone_access", "voice_lock", "face_unlock", "private_mode"]) {
   $(`set-${key}`).addEventListener("change", async (event) => {
     const result = await saveSetting(key, event.target.checked);

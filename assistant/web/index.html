@@ -253,6 +253,17 @@
         </article>
 
         <article class="card">
+          <h2>Listening</h2>
+          <label class="field"><span>Wait for your first word <output id="out-listen_start_s"></output></span>
+            <input type="range" id="set-listen_start_s" min="3" max="15" step="0.5" data-unit="s" class="laptop-only"></label>
+          <label class="field"><span>Pause that ends a command <output id="out-end_silence_s"></output></span>
+            <input type="range" id="set-end_silence_s" min="0.6" max="3" step="0.1" data-unit="s" class="laptop-only"></label>
+          <label class="field"><span>Keep listening after a reply <output id="out-followup_s"></output></span>
+            <input type="range" id="set-followup_s" min="0" max="15" step="0.5" data-unit="s" data-zero="off" class="laptop-only"></label>
+          <p class="hint">After the wake phrase, the assistant waits for you to start. A short pause while you think does not end the command. After its reply it keeps listening, so a follow-up needs no wake phrase.</p>
+        </article>
+
+        <article class="card">
           <h2>AI provider</h2>
           <span class="segmented" data-setting="ai_mode">
             <button data-value="auto">Auto</button><button data-value="paid">Paid only</button><button data-value="free">Free only</button><button data-value="offline">Offline only</button>

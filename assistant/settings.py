@@ -27,6 +27,10 @@ DEFAULTS: dict[str, object] = {
     # Wake phrase listening on the laptop.
     "wake_enabled": True,
     "wake_sensitivity": 0.5,
+    # Waiting times of the microphone, in seconds.
+    "listen_start_s": 8.0,     # after the wake phrase, wait this long for the first word
+    "end_silence_s": 1.5,      # a pause this long ends the command
+    "followup_s": 6.0,         # after a reply, keep listening this long (0 = off)
     # Voice lock and face unlock (they only work after enrolment).
     "voice_lock": True,
     "voice_threshold": 0.35,
@@ -61,6 +65,9 @@ CHOICES: dict[str, set] = {
 RANGES: dict[str, tuple[float, float]] = {
     "voice_speed": (0.6, 1.5),
     "wake_sensitivity": (0.0, 1.0),
+    "listen_start_s": (3.0, 15.0),
+    "end_silence_s": (0.6, 3.0),
+    "followup_s": (0.0, 15.0),
     "voice_threshold": (0.05, 0.9),
     "memory_turns": (0, 20),
 }
