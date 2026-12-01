@@ -275,3 +275,24 @@ def test_sensitive_action_from_a_phone_needs_the_pin(data_dir, monkeypatch, tmp_
     phone.post("/api/command", json={"text": "forget my college"})
     done = phone.post("/api/confirm", json={"yes": True}).json()
     assert done["actions"][0]["status"] == "done" and core.memory.facts() == []
+
+
+def test_pairing_link_can_use_a_fixed_address(core, monkeypatch):
+    monkeypatch.setenv("ASSISTANT_PHONE_URL", "https://my-laptop.tail1234.ts.net/")
+    reply = browser(core).post("/api/security/devices", json={"name": "Phone"}).json()
+    assert reply["links"][0].startswith("https://my-laptop.tail1234.ts.net/#token=")
+
+
+def test_a_phone_through_a_tailscale_proxy_is_not_the_laptop(core):
+    # "tailscale serve" forwards requests from 127.0.0.1 and adds a header.
+    app = create_app(core)
+    _, pairing = pair_phone(core, app)
+    token = pairing["links"][0].split("#token=")[1]
+    proxied = browser(core, LAPTOP, token, address="my-laptop.tail1234.ts.net", app=app)
+    proxied.headers["X-Forwarded-For"] = "100.90.80.70"
+    assert proxied.get("/api/state").json()["device"]["local"] is False
+    assert proxied.post("/api/security/pin", json={"pin": "1234"}).status_code == 403
+    # Even the laptop's own token does not make a proxied request "local".
+    laptop_token = browser(core, address="my-laptop.tail1234.ts.net", app=app)
+    laptop_token.headers["X-Forwarded-For"] = "100.90.80.70"
+    assert laptop_token.get("/api/state").json()["device"]["local"] is False

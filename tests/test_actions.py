@@ -230,3 +230,18 @@ def test_every_action_has_a_description_and_schema():
         assert tool["parameters"]["additionalProperties"] is False
         assert set(act.required) <= set(act.params), act.name
         assert act.describe({name: "x" for name in act.params})
+
+
+def test_offline_mode_skips_the_rephrasing_step_for_plain_actions(data_dir, laptop, monkeypatch):
+    # The offline model is slow, so a plain action is confirmed with a ready sentence.
+    core, providers = make_core(data_dir, mode="offline", decide=call("open_app", app="chrome"))
+    reply = core.brain.handle("open chrome")
+    assert reply.text == "Opened Google Chrome." and reply.provider == "ollama"
+    assert providers["ollama"].count("pick_action") == 1
+    assert providers["ollama"].count("answer") == 0
+
+    # An action that returns information still gets a proper spoken answer.
+    core, providers = make_core(data_dir, mode="offline", decide=call("battery_status"),
+                                reply="Battery is at 80 percent.")
+    reply = core.brain.handle("battery?")
+    assert providers["ollama"].count("answer") == 1 and reply.text == "Battery is at 80 percent."

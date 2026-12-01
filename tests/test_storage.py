@@ -72,5 +72,9 @@ def test_hardware_detect_and_recommend():
 
     small = hardware.recommend(hardware.Hardware("macOS", "26", "M1", 8, 8.0, "", False))
     assert small["stt_model"] == "small" and small["hinglish_model"] == ""
+    assert small["stt_device"] == "cpu"
     large = hardware.recommend(hardware.Hardware("Linux", "6", "x", 8, 32.0, "RTX", True))
     assert large["stt_model"] == "medium" and large["stt_device"] == "cuda"
+    mac = hardware.recommend(hardware.Hardware(
+        "macOS", "26", "Apple M1", 8, 8.0, "Apple Silicon GPU (Metal)", False))
+    assert mac["stt_model"] == "small" and mac["stt_device"] == "mps"

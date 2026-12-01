@@ -295,6 +295,15 @@ def test_silent_room_does_not_run_the_spotter(data_dir):
     assert loop.wake.fed <= 13
 
 
+def test_a_blocked_microphone_is_noticed(data_dir):
+    zeros = [np.zeros(FRAME, dtype=np.int16) for _ in range(70)]
+    core, loop, events = make_loop(data_dir, mic=FakeMic(zeros + quiet(3)))
+    threading.Timer(0.4, lambda: setattr(loop, "_running", False)).start()
+    loop._wait_for_trigger()
+    states = [e["silent"] for e in events if e["type"] == "microphone"]
+    assert states == [True, False]              # blocked, then sound came back
+
+
 def test_saying_the_name_and_stop_cuts_the_reply_off(data_dir):
     long_reply = " ".join(f"This is sentence number {n}." for n in range(30))
     player = FakePlayer(seconds_per_sound=0.05)

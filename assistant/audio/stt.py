@@ -35,6 +35,7 @@ class Transcriber:
         self._model = None
         self._tokenizers: dict = {}
         self._lock = threading.Lock()
+        self._cpu_only = False    # set when the GPU turned out not to work
         self.custom = False       # True when a converted Hinglish model is in use
 
     def load(self) -> None:
@@ -45,14 +46,28 @@ class Transcriber:
         source = size
         if models.hinglish_dir().exists():
             source, self.custom = str(models.hinglish_dir()), True
-        model = WhisperModel(
-            source, device=self._rec["stt_device"], compute_type=self._rec["stt_compute"],
-            download_root=str(models.whisper_dir()))
+        device = "cpu" if self._cpu_only else self._rec["stt_device"]
+        try:
+            model = WhisperModel(source, device=device, compute_type=self._rec["stt_compute"],
+                                 download_root=str(models.whisper_dir()))
+        except Exception:
+            if device == "cpu":
+                raise
+            # The GPU could not be used on this machine: run on the CPU instead.
+            self._cpu_only = True
+            model = WhisperModel(source, device="cpu", compute_type="int8",
+                                 download_root=str(models.whisper_dir()))
         self._tokenizers = {
             lang: Tokenizer(model.hf_tokenizer, True, task="transcribe", language=lang)
             for lang in ("en", "hi")
         }
         self._model = model
+        # The first run is slow while the GPU gets ready. Do it now, on a
+        # second of quiet, so the user's first command is not the slow one.
+        try:
+            self._transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), "")
+        except RuntimeError:
+            pass
 
     def ready(self) -> bool:
         return self._model is not None
@@ -80,6 +95,17 @@ class Transcriber:
         if self._model is None:
             return self._cloud(audio), "en"
 
+        try:
+            return self._transcribe(audio, hint_words)
+        except RuntimeError:
+            if self._cpu_only or self._rec["stt_device"] == "cpu":
+                raise
+            # The GPU failed in the middle of work: switch to the CPU for good.
+            self._cpu_only = True
+            self.load()
+            return self._transcribe(audio, hint_words)
+
+    def _transcribe(self, audio: np.ndarray, hint_words: str) -> tuple[str, str]:
         from faster_whisper.audio import pad_or_trim
 
         with self._lock:

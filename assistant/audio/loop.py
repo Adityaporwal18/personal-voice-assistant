@@ -44,6 +44,8 @@ class VoiceLoop:
         self._cancel_listen = threading.Event()
         self._follow_up = False             # listen again without the wake phrase
         self._noise = 150.0                 # how loud the quiet room is
+        self._zero_frames = 0
+        self.silent = False                 # True when the microphone gives only zeros
 
     # --- control ------------------------------------------------------------
 
@@ -100,6 +102,11 @@ class VoiceLoop:
             frame = self.mic.read(timeout=0.2)
             if frame is None:
                 continue
+            # A microphone that macOS has not allowed gives pure zeros.
+            self._zero_frames = self._zero_frames + 1 if not frame.any() else 0
+            if (self._zero_frames > 60) != self.silent:
+                self.silent = self._zero_frames > 60
+                self.core.events.publish("microphone", silent=self.silent)
             # Track the room noise slowly, so the recorder knows what "quiet" is.
             level = loudness(frame)
             if level < self._noise * 2.5:
@@ -200,4 +207,6 @@ def hint_words(settings) -> str:
     words = [settings.name, "Chrome", "YouTube", "WhatsApp", "Spotify"]
     if settings.get("home_city"):
         words.append(str(settings.get("home_city")))
+    if settings.get("extra_words"):
+        words.append(str(settings.get("extra_words")))
     return ", ".join(words)

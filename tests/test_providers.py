@@ -217,9 +217,14 @@ def test_groq_without_vision_model_passes_the_turn(monkeypatch):
 # --- Ollama ----------------------------------------------------------------
 
 def test_ollama_tool_call_and_hidden_thinking():
+    seen = {}
+
     def handler(request):
         if request.url.path == "/api/tags":
             return httpx.Response(200, json={"models": [{"name": "bonsai-2:4b"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"capabilities": ["tools", "vision", "thinking"]})
+        seen["body"] = json.loads(request.content)
         lines = [
             {"message": {"content": "<think>the user wants chrome</think>"}},
             {"message": {"content": "Opening it."}},
@@ -233,9 +238,10 @@ def test_ollama_tool_call_and_hidden_thinking():
     assert provider.configured()
     heard = []
     decision = provider.pick_action("sys", MESSAGES, TOOLS, on_text=heard.append)
-    assert decision.text == "Opening it."
-    assert heard == ["Opening it."]
+    # Words written before a tool call are dropped, not spoken.
+    assert decision.text == "" and heard == []
     assert decision.calls[0].args == {"app": "Chrome"}
+    assert seen["body"]["think"] is False       # long reasoning is switched off for speed
 
 
 def test_ollama_not_running_is_not_configured():
@@ -342,3 +348,57 @@ def test_claude_refusal_and_cut_off_tool_calls_are_errors():
 
 def test_decision_defaults():
     assert Decision().calls == [] and Decision().text == ""
+
+
+def ollama_saying(*pieces):
+    """An Ollama test server whose model replies with the given text pieces."""
+    def handler(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "bonsai-2:4b"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"capabilities": ["tools"]})
+        lines = [{"message": {"content": piece}} for piece in pieces] + [{"done": True}]
+        return httpx.Response(200, content="\n".join(json.dumps(l) for l in lines).encode())
+    return OllamaProvider(transport=httpx.MockTransport(handler))
+
+
+LOCAL_TOOLS = TOOLS + [
+    {"name": "lock_screen", "description": "Lock", "parameters": {
+        "type": "object", "properties": {}, "required": []}},
+    {"name": "forget_fact", "description": "Forget", "parameters": {
+        "type": "object", "properties": {"about": {"type": "string"}}, "required": ["about"]}},
+    {"name": "set_volume", "description": "Volume", "parameters": {
+        "type": "object", "properties": {"level": {"type": "integer"}}, "required": []}},
+]
+
+
+def test_ollama_tool_name_written_as_text_becomes_a_call_and_is_not_spoken():
+    heard = []
+    decision = ollama_saying("lock", "_screen").pick_action("sys", MESSAGES, LOCAL_TOOLS, heard.append)
+    assert [(c.name, c.args) for c in decision.calls] == [("lock_screen", {})]
+    assert heard == [] and decision.text == ""
+
+    decision = ollama_saying("forget_fact about my city").pick_action(
+        "sys", MESSAGES, LOCAL_TOOLS, heard.append)
+    assert [(c.name, c.args) for c in decision.calls] == [("forget_fact", {"about": "my city"})]
+    assert heard == []
+
+
+def test_ollama_normal_sentences_are_still_spoken_at_once():
+    heard = []
+    decision = ollama_saying("Paris is ", "the capital.").pick_action(
+        "sys", MESSAGES, LOCAL_TOOLS, heard.append)
+    assert decision.calls == [] and decision.text == "Paris is the capital."
+    assert heard == ["Paris is the capital."]
+
+    # A sentence that merely starts like a tool name is spoken, not run.
+    heard = []
+    decision = ollama_saying("lock", "ing the screen is easy.").pick_action(
+        "sys", MESSAGES, LOCAL_TOOLS, heard.append)
+    assert decision.calls == [] and "".join(heard) == "locking the screen is easy."
+
+    # A tool name with input that cannot be read safely is not guessed at.
+    heard = []
+    decision = ollama_saying("set_volume to thirty").pick_action(
+        "sys", MESSAGES, LOCAL_TOOLS, heard.append)
+    assert decision.calls == [] and heard == ["set_volume to thirty"]

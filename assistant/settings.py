@@ -35,6 +35,8 @@ DEFAULTS: dict[str, object] = {
     "stt_model": "",
     # Default city for the weather.
     "home_city": "",
+    # Words the speech model should expect: names, apps, places.
+    "extra_words": "",
     # Look of the app: cyan or amber.
     "accent": "cyan",
     # Let phones on the same Wi-Fi or Tailscale connect.

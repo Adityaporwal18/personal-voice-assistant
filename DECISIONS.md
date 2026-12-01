@@ -82,3 +82,18 @@ One line for each choice the plan left open. The plan is `full-project.md`; sect
 - Remembered facts are added to each command as background. They are never deleted without a spoken yes.
 - "Switch to free mode", "switch to offline mode" and "private mode on" are also recognised by a simple rule in code, so they work when the current mode has no working AI service. They still pass through the safety gate and the action log.
 - Private mode means: only the offline AI is used. Speech to text already runs on the laptop.
+
+## Offline brain, speed, phone door
+
+- Offline model: `bonsai-2:4b` from the Ollama library (1.5 GB, supports tools and pictures, fits 8 GB RAM). It is set in `.env`.
+- The offline model's long "thinking" is switched off. With it on, one command took 9 to 23 seconds on this laptop.
+- The offline model gets one extra instruction telling it to call tools instead of claiming it did something. On ten real commands that raised the right-action rate from 4 to 9.
+- The offline model's text is held until it has finished, so words it writes before a tool call are not spoken. A tool name it writes as plain text (for example "lock_screen") is read as the call it was meant to be, and still passes the safety gate.
+- With the offline model, a plain action with nothing to report is confirmed with a ready English sentence instead of a second AI call. This halves the wait.
+- The app's own Ollama server runs with two prompt slots and an 8192-token window, so the action list is not cut off and stays ready in memory.
+- An alarm for a time earlier today is set for tomorrow. A reminder for a time that has passed is refused, so you can say the time again.
+- On Apple Silicon, speech to text runs on the built-in GPU (about three times faster on this M1), and falls back to the CPU by itself if the GPU cannot be used. The model is warmed up at start so the first command is not slow.
+- The phone door is bound only to the laptop's home-network and Tailscale addresses, never to all addresses. It follows the laptop when it changes Wi-Fi.
+- If the microphone gives only zeros (macOS has not allowed it), the app says so.
+- "Starts with the laptop" (section 6 of the plan) is an optional script, `scripts/autostart.py`. A system tray icon is not part of the web app.
+- "Words it should know" in Settings is the plan's list of common words and app names for speech recognition.

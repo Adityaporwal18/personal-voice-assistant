@@ -25,7 +25,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from .. import __version__, prompts
 from ..actions.registry import REGISTRY
-from ..config import data_dir, phone_port
+from ..config import data_dir, env, phone_port
 from ..providers import is_online
 from ..security import SecurityError
 from ..settings import SettingsError
@@ -37,7 +37,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 # Settings a paired phone may change. Everything else needs the laptop.
 PHONE_SETTINGS = {"ai_mode", "private_mode", "accent", "language", "voice_en", "voice_hi",
-                  "voice_speed", "home_city"}
+                  "voice_speed", "home_city", "extra_words"}
 PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "tailscale-user-login")
 MAX_UPLOAD = 12 * 1024 * 1024
 VOICE_SAMPLES_NEEDED = 5
@@ -453,11 +453,13 @@ def create_app(core, runtime=None) -> FastAPI:
         """Pair a phone. The link and QR code hold its token and are shown once."""
         import segno
 
-        addresses = net.lan_addresses()
-        if not addresses:
+        # A fixed address from .env (for example a Tailscale name) comes first.
+        bases = [env("ASSISTANT_PHONE_URL").rstrip("/")] if env("ASSISTANT_PHONE_URL") else []
+        bases += [f"https://{address}:{phone_port()}" for address in net.lan_addresses()]
+        if not bases:
             raise HTTPException(409, "The laptop is not on a network.")
         device_id, token = core.security.devices.pair(body.name)
-        links = [f"https://{address}:{phone_port()}/#token={token}" for address in addresses]
+        links = [f"{base}/#token={token}" for base in bases]
         qr = segno.make(links[0], error="m").svg_inline(scale=5, border=2, dark="#0b1016",
                                                         light="#ffffff")
         core.log.add("pair_device", {"name": body.name}, "done", "phone paired",

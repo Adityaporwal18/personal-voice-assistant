@@ -85,8 +85,18 @@ def test_set_timer(data_dir, mode):
     assert "10 minutes" in reply.outcomes[0].message
     assert 595 < core.scheduler.pending()[0]["due"] - time.time() < 605
 
+    core, _ = make_core(data_dir, mode=mode, decide=call("set_timer", minutes=1, seconds=30))
+    assert "1 minute and 30 seconds" in run(core).outcomes[0].message
+
     core, _ = make_core(data_dir, mode=mode, decide=call("set_timer"))
     assert run(core).outcomes[0].status == "failed"
+
+
+def test_alarm_for_an_earlier_time_today_means_tomorrow(data_dir):
+    earlier = (datetime.now() - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")
+    core, _ = make_core(data_dir, decide=call("set_alarm", time=earlier))
+    assert run(core).outcomes[0].status == "done"
+    assert 21 * 3600 < core.scheduler.pending()[0]["due"] - time.time() < 23 * 3600
 
 
 def test_time_reading():

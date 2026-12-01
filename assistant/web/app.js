@@ -180,6 +180,9 @@ function onEvent(event) {
     case "status":
       if (store.info) { store.info.parts = event; renderParts(); }
       break;
+    case "microphone":
+      if (store.info) { store.info.parts.microphone_silent = event.silent; renderParts(); }
+      break;
     case "settings":
       applyIdentity(event.name, event.accent);
       $("p-mode").textContent = event.mode;
@@ -253,7 +256,7 @@ function updateOrb() {
   orb.setState(state);
   const name = store.info?.name || "Assistant";
   const parts = store.info?.parts || {};
-  const wakeWorks = store.me.local && parts.wake && parts.microphone;
+  const wakeWorks = store.me.local && parts.wake && parts.microphone && !parts.microphone_silent;
   const idleLine = wakeWorks ? `Say "Hey ${name}"` : "Tap the orb to talk";
   $("state-line").textContent = {
     idle: store.info?.parts?.loading ? "Loading the voice models" : idleLine,
@@ -499,7 +502,12 @@ function setDot(id, on, label) {
 function renderParts() {
   const parts = store.info?.parts || {};
   const security = store.info?.security || {};
-  setDot("p-mic", parts.microphone, parts.microphone ? "Microphone on" : "Microphone off");
+  const micWorks = parts.microphone && !parts.microphone_silent;
+  setDot("p-mic", micWorks, parts.microphone_silent ? "Microphone blocked"
+    : parts.microphone ? "Microphone on" : "Microphone off");
+  if (parts.microphone_silent && store.me.local) {
+    notice("The microphone gives only silence. Allow the microphone for your terminal app in System Settings, Privacy and Security, Microphone. Then restart the assistant.");
+  }
   setDot("p-wake", parts.wake && store.settings.wake_enabled !== false,
     parts.wake ? "Wake phrase ready" : "Wake phrase off");
   setDot("p-lock", security.voice_enrolled && security.voice_lock,
@@ -861,6 +869,7 @@ async function loadSettings() {
 
     $("set-assistant_name").value = settings.assistant_name;
     $("set-home_city").value = settings.home_city;
+    $("set-extra_words").value = settings.extra_words;
     $("set-voice_speed").value = settings.voice_speed;
     $("set-wake_sensitivity").value = settings.wake_sensitivity;
     $("set-wake_enabled").checked = settings.wake_enabled;
@@ -922,6 +931,9 @@ $("save-name").addEventListener("click", async () => {
 });
 $("save-city").addEventListener("click", async () => {
   if (await saveSetting("home_city", $("set-home_city").value.trim())) toast("Home city saved.");
+});
+$("save-words").addEventListener("click", async () => {
+  if (await saveSetting("extra_words", $("set-extra_words").value.trim())) toast("Words saved.");
 });
 
 document.querySelectorAll(".segmented").forEach((group) => {

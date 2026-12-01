@@ -223,6 +223,16 @@ class Brain:
             return Reply(text=ready[0], provider=self.core.router.last_used or provider,
                          outcomes=outcomes, ui=ui)
 
+        # The small offline model needs several seconds for every reply. For a
+        # plain action with nothing to report, the ready sentence is spoken
+        # instead of asking it to rephrase.
+        chosen = self.core.router.providers.get(provider)
+        if chosen is not None and chosen.local and all(o.data is None for o in outcomes):
+            text = " ".join(o.message for o in outcomes)
+            if on_text:
+                on_text(text)
+            return Reply(text=text, provider=provider, outcomes=outcomes, ui=ui)
+
         system = prompts.system_prompt(self.core.settings.name)
         message = prompts.results_message(self._context(), user_text, already_said, outcomes)
         try:

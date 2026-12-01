@@ -41,3 +41,8 @@ Two lines per build step (the steps are the build order in section 11 of the pla
 
 - Done: reminders, alarms and timers that survive a restart, the to-do list, remembered facts, the last few turns as context, and "switch to free mode" and "private mode" by voice (these work even when no AI service can answer).
 - Tests: 332 pass. One test sends every action in the allowlist through the whole pipeline in Auto mode and again in Free only mode.
+
+## Step 9: phone access, README, final test of every action
+
+- Done: pairing a phone with a QR code, the https door for phones bound only to home-network and Tailscale addresses, the README with setup, run, phone and Tailscale steps, and `scripts/live_check.py` for testing with real AI services.
+- Tests: 339 pass, including every action in Auto and in Free only mode. With the real offline model on this laptop, 28 of 31 live checks passed (all three "must refuse" checks passed), and the real server ran with the microphone loop, a real battery read, a blocked "open Paytm" and a real timer that went off on time. Claude, Gemini and Groq were not called because no keys are set yet.

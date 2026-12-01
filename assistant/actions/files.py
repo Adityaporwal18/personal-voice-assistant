@@ -28,7 +28,9 @@ def _describe_file(path: Path) -> dict:
 
 
 @action("find_file", GROUP,
-        "Find files on the laptop by name. Set 'open' to true to also open the best match.",
+        "Find a file that is stored on this laptop, by its name. Use this for requests such "
+        "as 'find my resume' or 'mera resume dhundho'. Set 'open' to true to also open the "
+        "best match.",
         params={"name": {"type": "string", "maxLength": 100,
                          "description": "Part of the file name, for example resume"},
                 "open": {"type": "boolean"}},

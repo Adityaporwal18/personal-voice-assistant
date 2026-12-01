@@ -15,8 +15,11 @@ TIME_HELP = ("Exact local date and time as YYYY-MM-DDTHH:MM, worked out from the
 CLOCK = re.compile(r"^(\d{1,2}):(\d{2})$")
 
 
-def parse_time(value: str) -> float:
-    """Read a date and time from the AI. A bare "HH:MM" means the next time it comes."""
+def parse_time(value: str, roll_forward: bool = False) -> float:
+    """Read a date and time from the AI. A bare "HH:MM" means the next time it comes.
+
+    roll_forward: a time earlier today is moved to tomorrow (used for alarms).
+    """
     value = value.strip()
     now = datetime.now()
     clock = CLOCK.match(value)
@@ -32,6 +35,8 @@ def parse_time(value: str) -> float:
                 moment = moment.astimezone().replace(tzinfo=None)
     except ValueError as exc:
         raise ActionError("I did not understand that time. Please say it again.") from exc
+    if roll_forward and now - timedelta(days=1) < moment <= now:
+        moment += timedelta(days=1)
     if moment <= now:
         raise ActionError("That time has already passed. Tell me a time in the future.")
     if moment > now + timedelta(days=366):
@@ -78,7 +83,7 @@ def set_reminder(ctx, text: str, time: str | None = None,
         describe=lambda a: f"set an alarm for {a['time']}",
         confirm_free=True)
 def set_alarm(ctx, time: str, label: str | None = None) -> ActionResult:
-    due = parse_time(time)
+    due = parse_time(time, roll_forward=True)
     ctx.core.scheduler.add("alarm", due, label or "")
     return ActionResult(True, f"Alarm set for {describe_time(due)}.", {"when": describe_time(due)})
 
@@ -97,8 +102,12 @@ def set_timer(ctx, minutes: int = 0, seconds: int = 0, label: str | None = None)
     if total <= 0:
         raise ActionError("How long should the timer be?")
     ctx.core.scheduler.add("timer", _now() + total, label or "")
-    spoken = f"{minutes} minutes" if minutes and not seconds else (
-        f"{seconds} seconds" if not minutes else f"{minutes} minutes and {seconds} seconds")
+    def count(number: int, word: str) -> str:
+        return f"{number} {word}" + ("" if number == 1 else "s")
+
+    parts = ([count(minutes, "minute")] if minutes else []) + (
+        [count(seconds, "second")] if seconds else [])
+    spoken = " and ".join(parts)
     return ActionResult(True, f"Timer started for {spoken}.", {"seconds": total})
 
 

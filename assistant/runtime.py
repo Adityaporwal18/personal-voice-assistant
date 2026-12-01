@@ -111,6 +111,7 @@ class Runtime:
             "speech": bool(self.transcriber and self.transcriber.ready()),
             "wake": bool(self.wake and self.wake.ready()),
             "microphone": self.loop is not None,
+            "microphone_silent": bool(self.loop and self.loop.silent),
             "camera": self.core.camera is not None,
             "wake_unknown_words": list(self.wake.unknown_words) if self.wake else [],
             "problems": dict(self.problems),

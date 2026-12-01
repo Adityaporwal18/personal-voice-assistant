@@ -63,9 +63,9 @@ def search_web(query: str) -> list[dict]:
 # --- web search ------------------------------------------------------------
 
 @action("web_search", GROUP,
-        "Search the web and get the top results, to answer questions about facts, people, "
-        "places or anything recent. Set open_in_browser to true only when the user wants to "
-        "see the results page.",
+        "Search the internet and get the top results, to answer questions about facts, "
+        "people, places or anything recent. Not for files on the laptop (use find_file). Set "
+        "open_in_browser to true only when the user wants to see the results page.",
         params={"query": {"type": "string", "maxLength": 200},
                 "open_in_browser": {"type": "boolean"}},
         required=["query"],
