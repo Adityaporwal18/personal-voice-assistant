@@ -198,3 +198,19 @@ def test_real_control_c_stops_the_real_app(tmp_path):
         finally:
             if app.poll() is None:
                 app.kill()
+
+
+def test_closing_the_terminal_window_is_a_clean_stop_too(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(signal, "signal", lambda number, handler: seen.update({number: handler}))
+    shutdown = Shutdown(hard_exit=Exits())
+    shutdown.install()
+    assert {signal.SIGINT, signal.SIGTERM, signal.SIGHUP} <= set(seen)
+
+
+def test_the_double_click_starter_is_ready_to_use():
+    starter = ROOT / "Start Assistant.command"
+    assert starter.is_file() and os.access(starter, os.X_OK)        # macOS runs it on double-click
+    assert subprocess.run(["bash", "-n", str(starter)]).returncode == 0
+    text = starter.read_text()
+    assert 'cd "$(dirname "$0")"' in text and "python -m assistant" in text

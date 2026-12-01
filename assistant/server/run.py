@@ -109,6 +109,10 @@ class Shutdown:
         """Listen for Control+C (and for the system asking the app to end)."""
         signal.signal(signal.SIGINT, self.on_signal)
         signal.signal(signal.SIGTERM, self.on_signal)
+        if hasattr(signal, "SIGHUP"):
+            # Closing the Terminal window (after a double-click start) stops
+            # the app cleanly too, instead of leaving its helpers running.
+            signal.signal(signal.SIGHUP, self.on_signal)
 
     def on_signal(self, signum=None, frame=None) -> None:
         if self._stopping or self.requested.is_set():

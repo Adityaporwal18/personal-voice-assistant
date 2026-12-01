@@ -54,7 +54,9 @@ source .venv/bin/activate
 python -m assistant
 ```
 
-The app opens in your browser at `http://localhost:8765`. Leave the terminal window open while you use the assistant.
+Or simply **double-click the file `Start Assistant.command`** in the project folder. It does the same thing. To keep it handy, drag it to the Dock (the right side, next to the Trash), or right-click it and choose "Make Alias", then move the alias to the Desktop. Double-clicking it again while the assistant is running just opens the app.
+
+The app opens in your browser at `http://localhost:8765`. Leave the terminal window open while you use the assistant. Closing that window stops the assistant.
 
 The first time, macOS asks for permissions. Allow them for your terminal app:
 
