@@ -74,9 +74,10 @@ class Core:
         # Set by the server: a function that shuts the app down (the Quit button).
         self.quit = None
 
-        # What the assistant is doing now: idle, listening, thinking or speaking.
-        self.state = "idle"
-        self.state_device = "laptop"
+        # What the assistant is doing now, for each device that talks to it:
+        # idle, listening, thinking or speaking. The laptop and a phone can
+        # each be in a conversation of their own.
+        self.states: dict[str, str] = {}
 
         # Language of the last command from each device ("en" or "hi").
         self.last_lang: dict[str, str] = {}
@@ -92,10 +93,22 @@ class Core:
             self.last_lang[device] = language.detect(said[-1]["text"]) if said else "en"
         return self.last_lang[device]
 
+    @property
+    def state(self) -> str:
+        """What the assistant is doing on the laptop itself."""
+        return self.states.get("laptop", "idle")
+
+    def state_of(self, device: str) -> str:
+        return self.states.get(device, "idle")
+
+    @property
+    def busy(self) -> bool:
+        """True while any device is being listened to or answered."""
+        return any(state != "idle" for state in self.states.values())
+
     def set_state(self, state: str, device: str = "laptop") -> None:
-        if state != self.state or device != self.state_device:
-            self.state = state
-            self.state_device = device
+        if self.states.get(device, "idle") != state:
+            self.states[device] = state
             self.events.publish("state", state=state, device=device)
 
     def close(self) -> None:

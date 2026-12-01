@@ -629,3 +629,16 @@ table.log td.status-done { color: var(--accent); }
 }
 
 .detail .warn { color: var(--warn, #f0b35a); font-weight: 600; }
+
+/* The big button that starts and ends a conversation (shown when this browser's
+   own microphone is used: on a phone). */
+.talk-button { display: flex; align-items: center; gap: 14px; width: min(92vw, 420px); min-height: 68px;
+  margin: 14px auto 0; padding: 12px 20px; border-radius: 34px; border: 1px solid var(--accent);
+  background: rgba(0, 0, 0, 0.35); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.talk-button[hidden] { display: none; }
+.talk-button .talk-dot { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); }
+.talk-button.on { border-color: #ff6b6b; }
+.talk-button.on .talk-dot { background: #ff6b6b; border-radius: 4px; }
+.talk-words { display: flex; flex-direction: column; gap: 2px; }
+.talk-words b { font-size: 17px; }
+.talk-words small { opacity: 0.75; font-size: 12.5px; line-height: 1.3; }

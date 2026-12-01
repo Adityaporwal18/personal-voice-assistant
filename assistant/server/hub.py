@@ -49,6 +49,7 @@ class Connection:
 class Hub:
     def __init__(self, core):
         self._connections: list[Connection] = []
+        self.talks: dict = {}            # device id -> its spoken conversation (see talk.py)
         core.events.subscribe(self.broadcast)
 
     def add(self, connection: Connection) -> None:
@@ -64,6 +65,12 @@ class Hub:
             if event["type"] in ("level", "mic_level", "wake_heard") and not connection.local:
                 continue
             connection.push(event)
+
+    def send(self, device: str, item) -> None:
+        """Send an event (dict) or sound (bytes) to every open app of one device."""
+        for connection in list(self._connections):
+            if connection.device == device:
+                connection.push(item)
 
     def connected(self, device: str) -> bool:
         return any(c.device == device for c in self._connections)

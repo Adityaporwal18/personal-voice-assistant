@@ -216,7 +216,7 @@ class Runtime:
 
         while True:
             time.sleep(KEEP_WARM_SECONDS)
-            if self.core.state != "idle":
+            if self.core.busy:
                 continue                      # a command is running: they are warm
             if self.transcriber is not None and self.transcriber.ready():
                 self._quietly(lambda: self.transcriber.transcribe(

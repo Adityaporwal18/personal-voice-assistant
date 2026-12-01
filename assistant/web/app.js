@@ -104,7 +104,7 @@ async function start() {
 async function loadState() {
   store.info = await api("/api/state");
   store.me = store.info.device;
-  store.serverState = store.me.local ? store.info.state : "idle";
+  store.serverState = store.info.state;
   applyIdentity(store.info.name, store.info.accent);
   renderBadges();
   renderParts();
@@ -139,7 +139,7 @@ function connect() {
   };
   socket.onmessage = (message) => {
     if (typeof message.data === "string") onEvent(JSON.parse(message.data));
-    else queueSound(message.data);
+    else { queueSound(message.data, nextSoundNumber); nextSoundNumber = null; }
   };
   socket.onclose = () => {
     // The assistant was stopped (Quit, Control+C, or its Terminal window was
@@ -147,10 +147,12 @@ function connect() {
     // connects by itself.
     missedConnections += 1;
     if (missedConnections >= 2 && !store.stopped) showStopped();
+    connectionLost();
     setTimeout(connect, store.stopped ? 3000 : 1500);
   };
 }
 let missedConnections = 0;
+let nextSoundNumber = null;   // the number of the piece of sound that arrives next
 setInterval(() => { if (socket?.readyState === 1) socket.send("ping"); }, 25000);
 
 const mine = (event) => event.device === store.me.id;
@@ -158,7 +160,19 @@ const mine = (event) => event.device === store.me.id;
 function onEvent(event) {
   switch (event.type) {
     case "hello":
-      if (store.me.local) { store.serverState = event.state; updateOrb(); }
+      store.serverState = event.state;
+      updateOrb();
+      connectionBack();
+      break;
+    case "sound_next":
+      nextSoundNumber = event.n;
+      break;
+    case "stop_sound":
+      stopSound();
+      break;
+    case "conversation":
+      // Nobody spoke any more: the laptop has stopped listening to this device.
+      if (mine(event) && !event.on) endConversation(false);
       break;
     case "state":
       if (mine(event)) { store.serverState = event.state; updateOrb(); }
@@ -188,7 +202,7 @@ function onEvent(event) {
       if (mine(event)) finishExchange(event);
       break;
     case "stopped":
-      if (mine(event)) $("t-reply").classList.remove("streaming");
+      if (mine(event)) { stopSound(); $("t-reply").classList.remove("streaming"); }
       break;
     case "rejected":
       if (mine(event)) notice(event.pin_needed
@@ -322,8 +336,9 @@ function notice(text) {
 // --- home: the orb state ---------------------------------------------------------------------
 
 function currentState() {
-  if (store.recording) return "listening";
   if (store.playing) return "speaking";
+  // In a conversation the microphone stays open between a reply and the follow-up.
+  if (conversation.on && store.serverState === "idle") return "listening";
   return store.serverState;
 }
 
@@ -332,18 +347,35 @@ function updateOrb() {
   orb.setState(state);
   const name = store.info?.name || "Assistant";
   const parts = store.info?.parts || {};
-  const wakeWorks = store.me.local && parts.wake && parts.microphone && !parts.microphone_silent;
+  const wakeWorks = usesLaptopMic() && parts.wake && !parts.microphone_silent;
   const idleLine = store.stopped ? "Not running"
     : store.info?.mic_muted && store.me.local ? "Microphone muted"
-    : wakeWorks ? `Say "Hey ${name}"` : "Tap the orb to talk";
-  $("state-line").textContent = {
-    idle: store.info?.parts?.loading ? "Loading the voice models" : idleLine,
-    listening: "Listening",
-    thinking: "Thinking",
-    speaking: "Speaking",
-  }[state];
+    : wakeWorks ? `Say "Hey ${name}"` : "Tap to talk";
+  $("state-line").textContent = conversation.on && conversation.lostAt ? "Connecting again"
+    : {
+      idle: store.info?.parts?.loading ? "Loading the voice models" : idleLine,
+      listening: "Listening",
+      thinking: "Thinking",
+      speaking: "Speaking",
+    }[state];
+  document.body.dataset.state = state;
   $("stop-button").hidden = state === "idle";
   $("mic-button").classList.toggle("live", state === "listening");
+  renderTalkButton(state);
+}
+
+// The big button under the sphere. On a phone it starts and ends the conversation.
+function renderTalkButton(state) {
+  const button = $("talk-button");
+  const here = !usesLaptopMic();          // this browser's own microphone is used
+  button.hidden = !store.info || store.stopped || (store.me.local && !here);
+  button.classList.toggle("on", conversation.on);
+  button.dataset.state = state;
+  $("talk-button-label").textContent = conversation.on ? "End conversation" : "Start talking";
+  $("talk-button-hint").textContent = conversation.on
+    ? { listening: "I am listening. Just speak.", thinking: "One moment.",
+        speaking: "Speak to interrupt me.", idle: "I am listening. Just speak." }[state]
+    : "One tap. Then just talk: I keep listening after each answer.";
 }
 
 // --- home: talking ---------------------------------------------------------------------------
@@ -351,168 +383,317 @@ function updateOrb() {
 let audioContext = null;
 function getAudioContext() {
   audioContext ??= new (window.AudioContext || window.webkitAudioContext)();
-  if (audioContext.state === "suspended") audioContext.resume();
+  if (audioContext.state !== "running") audioContext.resume().catch(() => {});
   return audioContext;
 }
 
-function beep(frequencies = [660, 880]) {
-  const context = getAudioContext();
-  frequencies.forEach((frequency, index) => {
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    const at = context.currentTime + index * 0.09;
-    oscillator.frequency.value = frequency;
-    gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(0.16, at + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.09);
-    oscillator.connect(gain).connect(context.destination);
-    oscillator.start(at);
-    oscillator.stop(at + 0.1);
-  });
+// True when the laptop's own microphone listens for this page (the laptop's browser,
+// with the microphone loop running). Otherwise this browser's microphone is used.
+function usesLaptopMic() {
+  return !!(store.me.local && store.info?.parts?.microphone);
 }
 
 async function talk() {
-  const state = currentState();
-  if (state === "thinking" || state === "speaking") { await stopEverything(); return; }
-  if (store.recording) { stopRecording(); return; }
-  // On the laptop, the backend listens with the laptop microphone.
-  if (store.me.local && store.info?.parts?.microphone) {
+  if (usesLaptopMic()) {
+    const state = currentState();
+    if (state === "thinking" || state === "speaking") { await stopEverything(); return; }
     if (store.info.mic_muted) { toast("The microphone is muted. Click the badge, or press Control+Option+M, to unmute."); return; }
     await run(() => api("/api/talk", { method: "POST" }));
     return;
   }
-  await startRecording();
+  if (conversation.on) endConversation(); else await startConversation();
 }
 
-// Recording in the browser (used on a phone).
-const recorder = { media: null, stream: null, chunks: [], analyser: null, timer: null, cancelled: false };
+// --- a spoken conversation from this browser (a phone) -------------------------------------------
+//
+// One tap opens the microphone, and it stays open for the whole conversation.
+// The sound goes to the laptop in small pieces over the live connection. The
+// laptop decides when a command starts and ends, with the same waiting times
+// as for its own microphone (Settings: wait for the first word, the pause
+// that ends a command, and how long it keeps listening after a reply).
 
-async function startRecording() {
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+const FRAME_SAMPLES = 1280;            // 80 ms at 16 kHz: what the laptop works with
+const conversation = {
+  on: false,
+  stream: null, source: null, node: null, mute: null,
+  frame: new Int16Array(FRAME_SAMPLES), filled: 0,
+  sum: 0, count: 0, phase: 0,          // for bringing the sound down to 16 kHz
+  lastSound: 0,                        // when the microphone last gave sound
+  lock: null,                          // keeps the screen awake
+  reopening: false,
+  lostAt: 0,                           // when the connection was lost, or 0
+  watch: null,
+};
+
+async function startConversation() {
+  if (!navigator.mediaDevices?.getUserMedia) {
     toast("This browser cannot use the microphone on this page. Open the https link from the Security screen.", true);
     return;
   }
+  if (socket?.readyState !== 1) { toast("Not connected to the laptop yet. Try again in a moment.", true); return; }
+  getAudioContext();                   // a tap is needed before a phone may play sound
+  if (!(await openMicrophone())) return;
+  conversation.on = true;
+  conversation.lostAt = 0;
+  socket.send(JSON.stringify({ type: "talk", on: true }));
+  keepAwake(true);
+  clearInterval(conversation.watch);
+  conversation.watch = setInterval(watchConversation, 1000);
+  uiSound("wake");
+  notice("");
+  updateOrb();
+}
+
+function endConversation(tellLaptop = true) {
+  if (!conversation.on) return;
+  conversation.on = false;
+  conversation.lostAt = 0;
+  clearInterval(conversation.watch);
+  closeMicrophone();
+  keepAwake(false);
+  if (tellLaptop) {
+    stopSound();
+    if (socket?.readyState === 1) socket.send(JSON.stringify({ type: "talk", on: false }));
+  }
+  orb.setLevel(0);
+  updateOrb();
+}
+
+async function openMicrophone() {
+  let stream;
   try {
-    recorder.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+    stream = await navigator.mediaDevices.getUserMedia({
+      // The browser removes the phone's own voice from the microphone, so
+      // speaking over a reply can interrupt it.
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
   } catch {
-    toast("Allow the microphone for this page, then try again.", true);
-    return;
+    toast("Allow the microphone for this page, then tap again.", true);
+    return false;
   }
-  stopSound();
-  beep();
   const context = getAudioContext();
-  recorder.analyser = context.createAnalyser();
-  recorder.analyser.fftSize = 1024;
-  context.createMediaStreamSource(recorder.stream).connect(recorder.analyser);
-  recorder.chunks = [];
-  recorder.cancelled = false;
-  recorder.media = new MediaRecorder(recorder.stream);
-  recorder.media.ondataavailable = (event) => { if (event.data.size) recorder.chunks.push(event.data); };
-  recorder.media.onstop = uploadRecording;
-  recorder.media.start();
-  store.recording = true;
-  updateOrb();
-
-  // Watch the level: move the orb, and stop after a pause in speech.
-  const samples = new Float32Array(recorder.analyser.fftSize);
-  const began = performance.now();
-  let spoke = false;
-  let lastLoud = began;
-  recorder.timer = setInterval(() => {
-    recorder.analyser.getFloatTimeDomainData(samples);
-    let sum = 0;
-    for (const value of samples) sum += value * value;
-    const level = Math.sqrt(sum / samples.length);
-    orb.setLevel(Math.min(1, level * 9));
-    const now = performance.now();
-    if (level > 0.025) { spoke = true; lastLoud = now; }
-    const silentFor = now - lastLoud;
-    if ((spoke && silentFor > 1100) || now - began > 15000) stopRecording();
-    else if (!spoke && now - began > 6000) { recorder.cancelled = true; stopRecording(); }
-  }, 60);
-}
-
-function stopRecording() {
-  clearInterval(recorder.timer);
-  if (recorder.media?.state === "recording") recorder.media.stop();
-  recorder.stream?.getTracks().forEach((track) => track.stop());
-  store.recording = false;
-  updateOrb();
-}
-
-async function uploadRecording() {
-  if (recorder.cancelled || !recorder.chunks.length) return;
-  const blob = new Blob(recorder.chunks, { type: recorder.media.mimeType || "audio/webm" });
-  store.serverState = "thinking";
-  updateOrb();
-  const result = await run(() => api("/api/audio", { method: "POST", body: blob }));
-  if (!result || !result.heard) {
-    store.serverState = "idle";
-    updateOrb();
-    if (result?.rejected) notice(result.text);
-    else if (result) notice("I did not catch that. Tap the orb and try again.");
-  }
-}
-
-// Spoken replies sent to this device arrive as sound and are played in order.
-const soundQueue = [];
-let soundSource = null;
-let soundAnalyser = null;
-let soundTimer = null;
-
-function queueSound(data) {
-  soundQueue.push(data);
-  if (!store.playing) playNextSound();
-}
-
-async function playNextSound() {
-  const data = soundQueue.shift();
-  if (!data) {
-    store.playing = false;
-    clearInterval(soundTimer);
-    updateOrb();
-    return;
-  }
-  store.playing = true;
-  updateOrb();
+  conversation.stream = stream;
+  conversation.source = context.createMediaStreamSource(stream);
+  conversation.mute = context.createGain();
+  conversation.mute.gain.value = 0;                    // the microphone is never played back
+  conversation.filled = conversation.sum = conversation.count = conversation.phase = 0;
+  conversation.lastSound = performance.now();
   try {
-    const context = getAudioContext();
-    const buffer = await context.decodeAudioData(data);
-    soundAnalyser ??= context.createAnalyser();
-    soundSource = context.createBufferSource();
-    soundSource.buffer = buffer;
-    soundSource.connect(soundAnalyser).connect(context.destination);
-    soundSource.onended = playNextSound;
-    soundSource.start();
-    const samples = new Float32Array(soundAnalyser.fftSize);
-    clearInterval(soundTimer);
-    soundTimer = setInterval(() => {
-      soundAnalyser.getFloatTimeDomainData(samples);
+    await context.audioWorklet.addModule("capture.js");
+    conversation.node = new AudioWorkletNode(context, "capture");
+    conversation.node.port.onmessage = (event) => microphoneSound(event.data, context.sampleRate);
+  } catch {
+    // An older browser: the same thing, the old way.
+    conversation.node = context.createScriptProcessor(2048, 1, 1);
+    conversation.node.onaudioprocess = (event) => microphoneSound(
+      event.inputBuffer.getChannelData(0), context.sampleRate);
+  }
+  conversation.source.connect(conversation.node).connect(conversation.mute).connect(context.destination);
+  for (const track of stream.getAudioTracks()) track.addEventListener("ended", microphoneDropped);
+  return true;
+}
+
+function closeMicrophone() {
+  for (const track of conversation.stream?.getTracks() || []) {
+    track.removeEventListener("ended", microphoneDropped);
+    track.stop();
+  }
+  try { conversation.source?.disconnect(); conversation.node?.disconnect(); conversation.mute?.disconnect(); } catch { /* already gone */ }
+  if (conversation.node?.port) conversation.node.port.onmessage = null;
+  conversation.stream = conversation.source = conversation.node = conversation.mute = null;
+}
+
+// Microphone sound arrives at the browser's own rate (often 48 kHz). The laptop
+// wants 16 kHz, 16 bit: each sample sent is the average of the ones it stands for.
+function microphoneSound(samples, rate) {
+  if (!conversation.on) return;
+  conversation.lastSound = performance.now();
+  const step = rate / 16000;
+  let loud = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const value = samples[i];
+    loud += value * value;
+    conversation.sum += value;
+    conversation.count += 1;
+    conversation.phase += 1;
+    if (conversation.phase >= step) {
+      conversation.phase -= step;
+      const average = conversation.sum / conversation.count;
+      conversation.sum = conversation.count = 0;
+      conversation.frame[conversation.filled++] = Math.max(-32768, Math.min(32767, Math.round(average * 32767)));
+      if (conversation.filled === FRAME_SAMPLES) {
+        if (socket?.readyState === 1 && !conversation.lostAt) socket.send(conversation.frame.buffer.slice(0));
+        conversation.filled = 0;
+      }
+    }
+  }
+  if (currentState() === "listening") orb.setLevel(Math.min(1, Math.sqrt(loud / samples.length) * 9));
+}
+
+// The browser took the microphone away (a phone call, another app, a permission change).
+async function microphoneDropped() {
+  if (!conversation.on || conversation.reopening) return;
+  conversation.reopening = true;
+  closeMicrophone();
+  const again = await openMicrophone();
+  conversation.reopening = false;
+  if (!conversation.on) { closeMicrophone(); return; }
+  if (again) {
+    toast("The microphone was away for a moment. I am listening again.");
+    if (socket?.readyState === 1) socket.send(JSON.stringify({ type: "talk", on: true }));
+  } else {
+    endConversation();
+    notice("The browser closed the microphone, so the conversation has ended. Tap to start again.");
+  }
+}
+
+// Once a second during a conversation: is the microphone still giving sound,
+// and has a lost connection been away for too long?
+function watchConversation() {
+  if (!conversation.on) return;
+  const quietFor = performance.now() - conversation.lastSound;
+  if (quietFor > 2500 && audioContext?.state !== "running") audioContext.resume().catch(() => {});
+  if (quietFor > 6000 && document.visibilityState === "visible") microphoneDropped();
+  if (conversation.lostAt && Date.now() - conversation.lostAt > 20000) {
+    endConversation(false);
+    notice("The connection to the laptop was lost, so the conversation has ended. Tap to start again.");
+  }
+}
+
+function connectionLost() {
+  if (!conversation.on || conversation.lostAt) return;
+  conversation.lostAt = Date.now();
+  stopSound();
+  updateOrb();
+}
+
+// The live connection is back: carry on with the conversation where it was.
+function connectionBack() {
+  if (!conversation.on || !conversation.lostAt) return;
+  conversation.lostAt = 0;
+  socket.send(JSON.stringify({ type: "talk", on: true }));
+  toast("Connected again. I am listening.");
+  updateOrb();
+}
+
+// Keep the screen on during a conversation, so the phone does not lock in the middle.
+async function keepAwake(on) {
+  try {
+    if (on && "wakeLock" in navigator && !conversation.lock) {
+      const lock = await navigator.wakeLock.request("screen");
+      conversation.lock = lock;
+      lock.addEventListener("release", () => { if (conversation.lock === lock) conversation.lock = null; });
+    } else if (!on && conversation.lock) {
+      const lock = conversation.lock;
+      conversation.lock = null;
+      await lock.release();
+    }
+  } catch { /* the browser said no (battery saver): the conversation works without it */ }
+}
+
+// Coming back to the page: the browser lets go of the screen lock and may have
+// paused the sound while the page was hidden.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !conversation.on) return;
+  keepAwake(true);
+  getAudioContext();
+  conversation.lastSound = performance.now();
+  if (conversation.stream?.getAudioTracks().some((track) => track.readyState === "ended")) microphoneDropped();
+});
+
+// --- spoken replies sent to this device -------------------------------------------------------------
+//
+// The voice arrives in pieces. Each piece is placed exactly at the end of the
+// one before it, so there is no gap between sentences.
+
+const voice = {
+  line: Promise.resolve(),   // pieces are prepared one after another, in order
+  playing: new Set(),
+  nextAt: 0,                 // when the last piece that was placed ends
+  waiting: 0,                // pieces received and not yet finished
+  round: 0,                  // goes up on "stop": pieces of an older round are dropped
+  heardNumber: 0,            // the highest numbered piece that has finished
+  analyser: null,
+  timer: null,
+};
+
+function queueSound(data, number) {
+  const round = voice.round;
+  voice.waiting += 1;
+  voice.line = voice.line.then(async () => {
+    try {
+      if (round !== voice.round) return pieceFinished(number);
+      const context = getAudioContext();
+      const buffer = await context.decodeAudioData(data);
+      if (round !== voice.round) return pieceFinished(number);
+      if (!voice.analyser) {
+        voice.analyser = context.createAnalyser();
+        voice.analyser.connect(context.destination);
+      }
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(voice.analyser);
+      const at = Math.max(context.currentTime + 0.03, voice.nextAt);
+      voice.nextAt = at + buffer.duration;
+      source.onended = () => { voice.playing.delete(source); pieceFinished(number); };
+      voice.playing.add(source);
+      source.start(at);
+      setPlaying(true);
+    } catch {
+      pieceFinished(number);
+    }
+    return null;
+  });
+}
+
+function pieceFinished(number) {
+  voice.waiting = Math.max(0, voice.waiting - 1);
+  if (number !== null && number !== undefined) voice.heardNumber = Math.max(voice.heardNumber, number);
+  if (voice.waiting === 0) {
+    setPlaying(false);
+    // Tell the laptop: only now does its wait for a follow-up begin.
+    if (socket?.readyState === 1 && voice.heardNumber) socket.send(JSON.stringify({ type: "played", count: voice.heardNumber }));
+  }
+  return null;
+}
+
+function setPlaying(playing) {
+  if (store.playing === playing) return;
+  store.playing = playing;
+  clearInterval(voice.timer);
+  if (playing) {
+    const samples = new Float32Array(voice.analyser.fftSize);
+    voice.timer = setInterval(() => {
+      voice.analyser.getFloatTimeDomainData(samples);
       let sum = 0;
       for (const value of samples) sum += value * value;
       orb.setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 6));
     }, 60);
-  } catch {
-    playNextSound();
   }
+  updateOrb();
 }
 
 function stopSound() {
-  soundQueue.length = 0;
-  if (soundSource) { soundSource.onended = null; try { soundSource.stop(); } catch { /* already stopped */ } }
-  clearInterval(soundTimer);
-  store.playing = false;
+  voice.round += 1;
+  voice.nextAt = 0;
+  for (const source of [...voice.playing]) {
+    source.onended = null;
+    try { source.stop(); } catch { /* already stopped */ }
+    voice.playing.delete(source);
+    voice.waiting = Math.max(0, voice.waiting - 1);
+  }
+  if (voice.waiting === 0) setPlaying(false);
 }
 
 async function stopEverything() {
   stopSound();
-  if (store.recording) { recorder.cancelled = true; stopRecording(); }
   $("t-reply").classList.remove("streaming");
   await run(() => api("/api/stop", { method: "POST" }));
   updateOrb();
 }
+
+// Short, soft sounds of the app itself. (Filled in with the design: wake, done, error.)
+function uiSound() { /* see the sounds section */ }
 
 async function sendCommand(text) {
   if (!store.me.local) getAudioContext();   // lets the phone play the spoken reply
@@ -531,6 +712,7 @@ $("command-form").addEventListener("submit", (event) => {
 });
 $("mic-button").addEventListener("click", talk);
 $("orb-button").addEventListener("click", talk);
+$("talk-button").addEventListener("click", talk);
 $("stop-button").addEventListener("click", stopEverything);
 $("confirm-yes").addEventListener("click", () => answerQuestion(true));
 $("confirm-no").addEventListener("click", () => answerQuestion(false));

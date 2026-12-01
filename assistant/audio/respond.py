@@ -34,12 +34,15 @@ class Responder:
             callback()
 
     def respond(self, text: str, source: Source, play=None, timing: dict | None = None,
-                started: float | None = None, poll=None) -> Reply | None:
+                started: float | None = None, poll=None, settle=None) -> Reply | None:
         """Handle one command.
 
-        play:  function (samples, rate) that plays one sentence, or None for no voice
-        poll:  function called while waiting; return True to stop (the laptop
-               loop uses it to listen for the spoken stop command)
+        play:    function (samples, rate) that plays one sentence, or None for no voice
+        poll:    function called while waiting; return True to stop (the voice
+                 loop uses it to listen for the spoken stop command)
+        settle:  function that waits until the last sound has really been heard
+                 (on a phone that is later than the moment it was sent). The
+                 reply counts as "being spoken" until it returns.
         """
         core = self.core
         timing = timing if timing is not None else {}
@@ -62,7 +65,8 @@ class Responder:
                 sentences.append(sentence)
                 speech.say(sentence)
 
-        speech = SpeechQueue(self.speaker, play_and_time) if play and self.speaker else None
+        speech = (SpeechQueue(self.speaker, play_and_time, on_end=settle)
+                  if play and self.speaker else None)
         splitter = language.SentenceSplitter(say) if speech else None
         cancelled = threading.Event()
         result: dict = {}
@@ -131,7 +135,7 @@ class Responder:
                 # The longest silence between two pieces of the voice. Shown on
                 # the Activity screen: above 0.3 seconds it is heard as a break.
                 timing["longest_pause"] = round(speech.longest_pause, 2)
-            done = speech.sentences_done
+            done = speech.sentences_heard()
             self.unsaid = " ".join(sentences[done:]) if stopped else ""
             self.cut_words = " ".join(sentences[max(0, done - 1):done + 1]) if stopped else ""
         else:
@@ -153,7 +157,7 @@ class Responder:
         core.set_state("idle", source.device)
         return reply
 
-    def say(self, text: str, source: Source, play, poll=None) -> bool:
+    def say(self, text: str, source: Source, play, poll=None, settle=None) -> bool:
         """Speak a text that is already written. Returns False when it was cut off.
 
         Used to carry on with a reply after an interruption that turned out
@@ -169,7 +173,7 @@ class Responder:
             core.set_state("speaking", source.device)
             return play(samples, rate)
 
-        speech = SpeechQueue(self.speaker, play_here)
+        speech = SpeechQueue(self.speaker, play_here, on_end=settle)
         splitter = language.SentenceSplitter(speech.say)
         splitter.feed(text)
         splitter.flush()

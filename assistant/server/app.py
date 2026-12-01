@@ -10,6 +10,7 @@ Rules enforced here:
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 import time
 from dataclasses import dataclass
@@ -162,8 +163,12 @@ def create_app(core, runtime=None) -> FastAPI:
             "silent_mode": settings.get("silent_mode"),
             "mic_muted": settings.get("mic_muted"),
             "accent": settings.get("accent"),
-            "state": core.state,
+            "state": core.state_of(who.device),
             "device": {"id": who.device, "name": who.name, "local": who.local},
+            # The waiting times of a conversation, for the app to show.
+            "listening": {"start": settings.get("listen_start_s"),
+                          "end": settings.get("end_silence_s"),
+                          "follow_up": settings.get("followup_s")},
             "parts": runtime.status() if runtime else {"loading": False},
             "security": {**core.security.status(who.device),
                          "unlocked": core.security.is_unlocked(who.device)},
@@ -223,7 +228,7 @@ def create_app(core, runtime=None) -> FastAPI:
             raise HTTPException(400, "Type a command first.")
         if language.is_stop_command(text, core.settings.name) and core.brain.pending() is None:
             # "stop", "chup", "bas": silence the reply that is being spoken.
-            stop_all()
+            stop_all(who.device)
             core.events.publish("stopped", device=who.device)
             return {"text": "", "stopped": True}
         core.events.publish("heard", text=text, device=who.device)
@@ -285,14 +290,17 @@ def create_app(core, runtime=None) -> FastAPI:
         runtime.loop.push_to_talk()
         return {"ok": True}
 
-    def stop_all() -> None:
+    def stop_all(device: str = "") -> None:
         if runtime is not None and runtime.loop is not None:
             runtime.loop.stop_speaking()
         responder.stop()
+        talk = hub.talks.get(device)
+        if talk is not None:
+            talk.stop_reply()             # the spoken conversation of the device that asked
 
     @app.post("/api/stop")
     def stop(who: Client = Depends(client)):
-        stop_all()
+        stop_all(who.device)
         return {"ok": True}
 
     @app.post("/api/confirm")
@@ -794,15 +802,65 @@ def create_app(core, runtime=None) -> FastAPI:
         connection = Connection(device["id"], local, socket, asyncio.get_running_loop())
         hub.add(connection)
         pump = asyncio.create_task(connection.pump())
-        connection.push({"type": "hello", "device": device["id"], "state": core.state})
+        connection.push({"type": "hello", "device": device["id"],
+                         "state": core.state_of(device["id"])})
+        talk = None
+
+        def start_talk():
+            """This app wants a spoken conversation: give it a voice loop of its own."""
+            from .talk import Talk
+
+            old = hub.talks.pop(device["id"], None)
+            if old is not None:
+                old.close()               # one conversation per device
+            new = Talk(core, runtime, connection.push, device["id"], local)
+            hub.talks[device["id"]] = new
+            return new
+
         try:
             while True:
-                await socket.receive_text()      # the app only sends keep-alive pings
-        except WebSocketDisconnect:
+                message = await socket.receive()
+                if message.get("type") == "websocket.disconnect":
+                    break
+                sound = message.get("bytes")
+                if sound is not None:
+                    # Microphone sound from the app, during a conversation.
+                    if talk is not None and talk.on:
+                        talk.mic.feed(sound)
+                    continue
+                text = message.get("text") or ""
+                if not text.startswith("{"):
+                    continue                     # a keep-alive ping
+                try:
+                    note = json.loads(text)
+                except ValueError:
+                    continue
+                kind = note.get("type") if isinstance(note, dict) else None
+                if kind == "talk" and note.get("on"):
+                    if local and runtime is not None and runtime.loop is not None:
+                        runtime.loop.push_to_talk()      # the laptop's own microphone listens
+                    elif runtime is None or runtime.transcriber is None:
+                        connection.push({"type": "error", "message":
+                                         "Speech to text is still loading. Try again in a moment."})
+                        connection.push({"type": "conversation", "on": False,
+                                         "device": device["id"]})
+                    else:
+                        if talk is None or hub.talks.get(device["id"]) is not talk:
+                            talk = await run_in_threadpool(start_talk)
+                        talk.begin()
+                elif kind == "talk" and talk is not None:
+                    talk.end()
+                elif kind == "played" and talk is not None:
+                    talk.speaker.heard(note.get("count"))
+        except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
             hub.remove(connection)
             pump.cancel()
+            if talk is not None:
+                if hub.talks.get(device["id"]) is talk:
+                    hub.talks.pop(device["id"], None)
+                await run_in_threadpool(talk.close)
 
     # The app itself (HTML, CSS, JavaScript). It holds no data, so it needs no token.
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

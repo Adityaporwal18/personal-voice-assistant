@@ -16,7 +16,7 @@ What is left for you, what could not be tested on the real thing, and what is pl
   - Pause for a second in the middle of a command. It should wait.
   - Press Control+Option+M. The Home screen should show "Microphone muted".
 - [ ] Run the Groq part of the accuracy check on another day: `python scripts/accuracy_check.py groq --label after`. Groq's free plan allows 200,000 tokens a day and the earlier runs used them up.
-- [ ] Pair your Android phone from the Security screen and try it on the same Wi-Fi.
+- [ ] Pair your Android phone from the Security screen and try it on the same Wi-Fi. Tap "Start talking" once, ask something, and ask a second thing after the answer without tapping. Then try: speak over an answer, say "stop" over an answer, switch to another app and come back, and lock the phone during an answer.
 - [ ] If you want the code on GitHub: create an empty repository and push. Nothing was pushed.
 
 ## Built, but not run on the real thing
@@ -27,7 +27,7 @@ What is left for you, what could not be tested on the real thing, and what is pl
 - The window title and "save this": both need the Accessibility permission, which only you can give. The app in front and the clipboard were read for real.
 - The laptop camera: face unlock, intruder photos and the Camera health test were not run on the real camera, so that no picture of the room was taken while you were not expecting it. They are tested with made-up pictures.
 - Opening and closing apps, lock screen and moving a file to the Trash are still tested against a pretend laptop only. In the real app run, the battery, a real weather and news briefing, a real timer and a routine were used.
-- The phone: pairing, the microphone in Chrome on Android and "Add to Home screen" were not tried on a real phone. The Add phone dialog was checked at phone width in a desktop browser.
+- The phone: pairing, the microphone in Chrome on Android and "Add to Home screen" were not tried on a real phone. The conversation mode was run in desktop Chrome with a pretend microphone (sound files). What only a real phone can show: whether Chrome on Android removes the phone's own voice well enough that a reply does not interrupt itself (if it does interrupt itself, it carries on after two seconds, and you can switch "Stop talking when I start to speak" off), whether the microphone survives a phone call or a switch to another app, whether the screen really stays on, and how it sounds over mobile data or Tailscale.
 - Tailscale and `scripts/autostart.py` were not run.
 
 ## Known limits

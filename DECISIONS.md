@@ -216,3 +216,17 @@ What was found, and what was done:
 - Long history was not a cause: what is sent to the AI was already limited, and memory use did not grow over 10 turns. As asked, the last 12 turns are still sent word for word, and older turns of the same conversation are now folded into a summary of at most 80 words (written by the AI service in use, after two or more exchanges have dropped out). The offline model is not asked for summaries, so a long chat does not slow the laptop: it gets a plain line per older turn instead.
 - Found on the way: an answer fetched during your pause was only spoken once it was complete, so a long answer started seconds late. It is now handed over while it is still being written.
 - Not done: the speakers are no longer closed on "stop" (closing can hang inside macOS, see above). They close after 30 seconds of silence, as before.
+
+## Fix: the phone stopped listening after one reply
+
+- Cause: on the phone the app recorded one command, sent it as a file and closed the microphone. Its waiting times were its own fixed numbers (6 s to start, 1.1 s of quiet), not the ones from Settings, and nothing listened after a reply.
+- Now one tap starts a conversation. The microphone stays open, and the sound goes to the laptop in small pieces over the live connection. There, the same voice loop that listens to the laptop microphone listens to the phone (`assistant/audio/loop.py`, started per phone in `assistant/server/talk.py`). So the phone has the same behaviour because it is the same code: 8 s for the first word, 1.5 s of quiet ends a command, 6 s of listening after each reply, all read from Settings. Interrupting, the stop words, silent mode, the voice lock, live words and "start working during the pause" come with it.
+- The conversation ends when nobody speaks in the waiting time, or with a second tap. The laptop then tells the app, and the app closes the microphone.
+- The wait for a follow-up starts when the phone says it has finished playing the reply, not when the laptop has finished sending it. Each piece of sound has a number for this.
+- The voice on the phone is played as one stream too: each piece is placed exactly at the end of the one before.
+- Each device now has its own state (listening, thinking, speaking). Before, the laptop and a phone shared one.
+- A phone's browser removes the phone's own voice from its microphone (echo cancellation is asked for when the microphone is opened). The laptop cannot check that, so on a phone the "does this follow the speakers" test is not used. The 0.4 second rule, the stop-word check and "carry on if nothing was said" are.
+- One short word is hard for speech to text: a clear computer-made "stop" was written as a Hindi word. After an interruption, a recording of under three seconds that is not a clear command is read once more in the user's language, and a word that sounds almost like a stop word stops the reply.
+- Recovery: if the browser takes the microphone away, the app opens it again once and says so. If the connection drops, the app shows "Connecting again", reconnects and carries on; after 20 seconds without a connection the conversation ends with a message. The screen is kept awake during a conversation (Wake Lock), and the lock is asked for again when you come back to the page.
+- The old "record and upload" endpoint (`/api/audio`) is still there, but the app no longer uses it.
+- Sound is only accepted on a connection that showed a valid device token, only during a conversation, and at most 64 KB per piece.

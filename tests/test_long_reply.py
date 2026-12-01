@@ -393,9 +393,9 @@ class ShortWords:
     def ready(self):
         return True
 
-    def transcribe(self, audio, hint_words="", local_only=False, likely=None):
+    def transcribe(self, audio, hint_words="", language=None, local_only=False, likely=None):
         if local_only:
-            self.asked.append(len(audio))
+            self.asked.append(language)
             return (self.word, "en")
         return ("tell me a story", "en")
 
@@ -413,12 +413,47 @@ def test_a_short_stop_word_said_over_the_reply_stops_it(data_dir):
     assert loop._follow_up == 0 and loop._cut_rest == ""      # it just goes quiet
 
 
+class Mishears:
+    """Speech to text that guesses the wrong language for one short word, as the real one does."""
+
+    def __init__(self, first, forced):
+        self.first, self.forced, self.asked = first, forced, []
+
+    def transcribe(self, audio, hint_words="", language=None, local_only=False, likely=None):
+        self.asked.append(language)
+        return (self.forced if language else self.first, "en")
+
+
+@pytest.mark.parametrize("first, forced, stops", [
+    ("ज़्नाब", "Stop.", True),          # misheard at first; read again in the user's language
+    ("Zdob", "anything", True),          # sounds almost like "stop" already
+    ("what time is it", "what time is it", False),      # a real question is a question
+])
+def test_a_misheard_stop_after_an_interruption_still_stops(data_dir, first, forced, stops):
+    reply = " ".join(f"This is sentence number {n}." for n in range(1, 13))
+    core, loop, events, player = barge_loop(data_dir, quiet(3) + loud(6) + quiet(3), reply=reply)
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert loop._interrupted
+    asked = core.router.providers["claude"].count("pick_action")
+    loop.transcriber = Mishears(first, forced)
+    loop.mic.frames = []
+    loop._follow_up = 0.0                       # as after the recording of the interruption
+    events.clear()
+    loop._handle(np.zeros(16000, dtype=np.float32))                 # one second: a short word
+    went_to_the_ai = core.router.providers["claude"].count("pick_action") > asked
+    assert went_to_the_ai is not stops
+    assert any(e["type"] == "stopped" for e in events) is stops
+    assert loop._follow_up == 0 or not stops
+
+
 def test_a_short_sound_that_is_not_a_stop_word_changes_nothing(data_dir):
     core, loop, events, player = barge_loop(data_dir, quiet(3) + loud(3) + quiet(60),
                                             reply="One. Two. Three. Four.")
     loop.transcriber = ShortWords("hmm okay")
     loop._handle(np.zeros(16000, dtype=np.float32))
-    assert loop.transcriber.asked and len(player.played) == 4 and not player.stopped
+    # It was read in the user's language and then in the other one: never guessed.
+    assert loop.transcriber.asked[:2] == ["en", "hi"]
+    assert len(player.played) == 4 and not player.stopped
 
 
 @pytest.mark.parametrize("heard, stop", [
@@ -529,6 +564,7 @@ def test_a_cut_reply_knows_what_was_left_to_say(data_dir):
         if len(played) == 2:
             responder.stop()
             return False
+        time.sleep(len(samples) / rate)          # speakers take as long as the sound lasts
         return True
 
     responder.respond("count", Source(device="laptop", local=True), play)
@@ -538,6 +574,22 @@ def test_a_cut_reply_knows_what_was_left_to_say(data_dir):
     # A reply that was not cut leaves nothing behind.
     responder.respond("count", Source(device="laptop", local=True), lambda s, r: True)
     assert responder.unsaid == "" and not responder.was_stopped
+
+
+def test_for_a_phone_what_was_heard_is_worked_out_from_the_lengths(data_dir):
+    """Sending sound to a phone takes no time, but hearing it does. A reply that is cut
+    right after it was sent has not been heard at all."""
+    core, _ = make_core(data_dir, reply="One is first. Two is second. Three is third.")
+    responder = Responder(core, SlowSpeaker(share=0.0))
+    sent = []
+
+    def send(samples, rate):
+        sent.append(len(samples))
+        if len(sent) == 3:
+            responder.stop()
+
+    responder.respond("count", Source(device="phone-1", local=False), send)
+    assert responder.unsaid == "One is first. Two is second. Three is third."
 
 
 def test_the_longest_pause_is_kept_with_the_reply(data_dir):

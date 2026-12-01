@@ -42,6 +42,10 @@
         <button class="orb-button" id="orb-button" aria-label="Talk to the assistant"></button>
       </div>
       <div class="state-line" id="state-line" aria-live="polite">Starting</div>
+      <button type="button" class="talk-button" id="talk-button" hidden>
+        <span class="talk-dot" aria-hidden="true"></span>
+        <span class="talk-words"><b id="talk-button-label">Start talking</b><small id="talk-button-hint">One tap. Then just talk: I keep listening after each answer.</small></span>
+      </button>
       <div class="badges" id="badges">
         <button class="badge" id="badge-silent" hidden title="Silent mode is on: replies are text only. Click to let the assistant speak again.">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.6 3 2.7-2.700-1.300-1.300-2.700 2.700-2.700-2.700-1.300 1.300 2.700 2.700-2.700 2.700 1.300 1.300 2.700-2.700 2.700 2.700 1.300-1.300L16.600 12Z"/></svg>

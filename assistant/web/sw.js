@@ -2,8 +2,8 @@
 // lets its screens open even when the laptop is briefly unreachable.
 // It never stores answers from the assistant: /api and /ws always go to the laptop.
 
-const CACHE = "assistant-shell-v1";
-const SHELL = ["./", "app.css", "app.js", "orb.js", "icon.svg", "icon-192.png", "manifest.webmanifest"];
+const CACHE = "assistant-shell-v2";
+const SHELL = ["./", "app.css", "app.js", "orb.js", "capture.js", "icon.svg", "icon-192.png", "manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));

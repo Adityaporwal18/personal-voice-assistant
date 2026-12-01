@@ -212,6 +212,7 @@ class SpeechQueue:
         self.pieces = 0              # pieces of sound played
         self.longest_pause = 0.0     # the longest silence between two pieces, in seconds
         self.sentences_done = 0      # sentences spoken to their end
+        self._ends: list[tuple[int, float]] = []     # (sentence, the moment its last piece ends)
         self._maker = threading.Thread(target=self._make, daemon=True, name="voice-maker")
         self._thread = threading.Thread(target=self._run, daemon=True, name="voice-player")
         self._maker.start()
@@ -239,6 +240,20 @@ class SpeechQueue:
             self._round += 1
             self._count = 0
             self.sentences_done = 0
+            self._ends = []
+
+    def sentences_heard(self) -> int:
+        """How many sentences have been heard to their end by now.
+
+        For a phone this is worked out from the lengths of the sound that was
+        sent, because sending is quicker than hearing.
+        """
+        now = time.time() + 0.05
+        heard = 0
+        for index, end in list(self._ends):
+            if end <= now:
+                heard = index + 1
+        return heard
 
     def busy(self) -> bool:
         return self._thread.is_alive()
@@ -316,6 +331,8 @@ class SpeechQueue:
             # For a phone, "play" only sends the sound, so the end of the
             # playing is worked out from the lengths.
             self._until = max(now, self._until) + seconds
+            if last:
+                self._ends.append((index, self._until))
             if self._on_sentence:
                 self._on_sentence(part)
             self.spoke = True

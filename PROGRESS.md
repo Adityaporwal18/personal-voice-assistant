@@ -130,3 +130,19 @@ Measured with `scripts/long_reply_check.py` (real voice model, speaker code, ech
 | Beeps other than the wake sound | follows every false cut | 0 |
 
 A person speaking over the reply still stops it: a full sentence after about 1 second, a stop word in about 9 tries of 10. Tests: `tests/test_long_reply.py` plays a 60 second reply with the real voice model into a pretend sound card and fails on a silence over 0.3 s or on any beep.
+
+### 2. Phone keeps listening: fixed
+
+One tap starts a conversation that runs on the same voice loop as the laptop. Checked in Chrome against the real app (real speech to text, real AI, real voice), with a pretend microphone that plays computer-made speech files and with the page's sound switched off:
+
+| Check | Result |
+| --- | --- |
+| One tap, a question, the answer, a follow-up question without a tap | both answered; the follow-up used the first answer |
+| Nobody speaks for 6 s after a reply | conversation ends, microphone closed, screen lock released |
+| A sentence spoken over the reply | reply stopped after 0.7 s, the new question answered |
+| "Stop" spoken over the reply | reply stopped after 0.8 s (4 runs: 2 at first, 4 of 4 after two fixes found by these runs) |
+| The browser takes the microphone away | opened again, "listening again", next question answered |
+| The connection drops | "Connecting again", back in 1.5 s, next question answered |
+| A second tap | conversation ends at once |
+
+Tests: `tests/test_phone_talk.py` (12 tests) runs the conversation over the live connection with a paired phone token.
