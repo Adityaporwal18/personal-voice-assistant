@@ -40,6 +40,8 @@ class Reply:
     lang: str = "en"
     stopped: bool = False                       # the command was only "stop" or "be quiet"
     turn_id: int = 0                            # where the reply is saved (for stage times)
+    understood: str = ""                        # the command after corrections, if it changed
+    expects_answer: bool = False                # the reply is a question: keep listening
 
     def public(self) -> dict:
         return {
@@ -49,4 +51,6 @@ class Reply:
             "pending": self.pending,
             "ui": self.ui,
             "lang": self.lang,
+            "understood": self.understood,
+            "expects_answer": self.expects_answer,
         }

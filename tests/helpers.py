@@ -43,6 +43,7 @@ class FakeLaptop:
         monkeypatch.setattr(laptop, "battery",
                             lambda: {"percent": 80, "charging": True, "minutes_left": None})
         monkeypatch.setattr(laptop, "find_files", self._find_files)
+        monkeypatch.setattr(laptop, "fuzzy_files", lambda query, limit=8: [])
         monkeypatch.setattr(laptop, "open_path", record("open_path"))
         monkeypatch.setattr(laptop, "open_url", record("open_url"))
         monkeypatch.setattr(laptop, "move_to_trash", record("move_to_trash"))

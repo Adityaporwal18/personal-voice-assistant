@@ -36,9 +36,13 @@ def _describe_file(path: Path) -> dict:
                 "open": {"type": "boolean"}},
         required=["name"],
         describe=lambda a: f"look for files named {a['name']}",
-        external=True)
+        external=True, readonly=True)
 def find_file(ctx, name: str, open: bool = False) -> ActionResult:
     matches = laptop.find_files(name)
+    if not matches:
+        # Nothing with exactly that name: look for names that are close to it,
+        # in case the name was misheard ("rezume" for "resume").
+        matches = laptop.fuzzy_files(name)
     if not matches:
         return ActionResult(True, f"No file with {name} in its name was found.", [])
     if open:

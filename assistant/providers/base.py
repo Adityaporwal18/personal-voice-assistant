@@ -34,6 +34,43 @@ class Decision:
     text: str = ""                                   # words to speak, if any
     calls: list[ToolCall] = field(default_factory=list)
     hard: bool = False                               # needs the stronger model
+    failed: bool = False                             # the AI kept saying "done" with no action
+
+
+# JSON-schema words that the "strict" modes of the AI services do not accept.
+# The limits they describe are still enforced by the app's own check
+# (actions/registry.py), so nothing is lost by leaving them out here.
+_NOT_IN_STRICT = ("minimum", "maximum", "minLength", "maxLength", "multiline")
+
+
+def strict_schema(schema: dict, all_required: bool = False) -> dict:
+    """A copy of a tool's input schema that a "strict" mode accepts.
+
+    Strict mode makes the service itself guarantee that a tool call matches
+    the schema: only known fields, right types, allowed values.
+
+    all_required: the OpenAI style, where every field must be listed as
+    required and an optional one is written as "this type, or null".
+    """
+    properties = {}
+    for name, spec in schema.get("properties", {}).items():
+        clean = {k: v for k, v in spec.items() if k not in _NOT_IN_STRICT}
+        limits = []
+        if "minimum" in spec or "maximum" in spec:
+            limits.append(f"from {spec.get('minimum', '')} to {spec.get('maximum', '')}".strip())
+        if limits:
+            clean["description"] = (clean.get("description", "") + " (" + ", ".join(limits) + ")").strip()
+        if all_required and name not in schema.get("required", []):
+            clean["type"] = [clean.get("type", "string"), "null"]
+            if "enum" in clean:
+                clean["enum"] = [*clean["enum"], None]
+        properties[name] = clean
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties) if all_required else list(schema.get("required", [])),
+        "additionalProperties": False,
+    }
 
 
 class ProviderError(Exception):
@@ -63,7 +100,16 @@ class Provider:
         raise NotImplementedError
 
     def pick_action(self, system: str, messages: list[dict], tools: list[dict],
-                    on_text: OnText | None = None) -> Decision:
+                    on_text: OnText | None = None, must_call: bool = False,
+                    strict: bool = False) -> Decision:
+        """Reply in words, or choose tools.
+
+        must_call: the reply must be a tool call (used for the one retry
+                   after the AI said "done" without calling anything). A
+                   service that cannot force this simply answers as usual.
+        strict:    ask the service itself to guarantee that a tool call
+                   matches the JSON schema, where the service can do that.
+        """
         raise NotImplementedError
 
     def answer(self, system: str, messages: list[dict],

@@ -37,6 +37,9 @@ class Action:
     confirm_free: bool = False   # also ask when a free AI model chose the action
     sensitive: bool = False      # also check face or PIN before running
     external: bool = False       # the result holds text from outside (web, camera, files)
+    # True when the action changes nothing (it only looks something up). Such
+    # an action runs even when the command was not heard clearly.
+    readonly: bool | Callable[[dict], bool] = False
     prepare: Callable | None = None          # turn loose input into exact values
 
     def schema(self) -> dict:
@@ -57,6 +60,9 @@ class Action:
 
     def needs_confirm(self, args: dict) -> bool:
         return self.confirm(args) if callable(self.confirm) else bool(self.confirm)
+
+    def changes_nothing(self, args: dict) -> bool:
+        return self.readonly(args) if callable(self.readonly) else bool(self.readonly)
 
 
 REGISTRY: dict[str, Action] = {}

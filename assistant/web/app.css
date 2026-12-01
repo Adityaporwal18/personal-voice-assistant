@@ -159,6 +159,8 @@ button, input, select { font: inherit; color: inherit; }
 .heard { color: var(--muted); font-size: 0.95rem; min-height: 1.4em; }
 .heard:not(:empty)::before { content: "\201C"; }
 .heard:not(:empty)::after { content: "\201D"; }
+.understood { color: var(--muted); font-size: 0.82rem; margin-top: 2px; }
+.understood b { color: var(--accent); font-weight: 500; }
 .reply { font-size: 1.14rem; margin-top: 8px; text-wrap: pretty; }
 .reply.streaming::after {
   content: "";

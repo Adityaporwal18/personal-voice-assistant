@@ -133,9 +133,15 @@ class Router:
 
     def pick_action(self, system: str, messages: list[dict], tools: list[dict],
                     on_text: OnText | None = None,
-                    on_reset: Callable[[], None] | None = None) -> Decision:
-        return self._run(lambda p, fwd: p.pick_action(system, messages, tools, fwd),
-                         on_text, on_reset)
+                    on_reset: Callable[[], None] | None = None,
+                    must_call: bool = False, strict: bool = False) -> Decision:
+        def call(provider: Provider, forward: OnText) -> Decision:
+            if not (must_call or strict):
+                return provider.pick_action(system, messages, tools, forward)
+            return provider.pick_action(system, messages, tools, forward,
+                                        must_call=must_call, strict=strict)
+
+        return self._run(call, on_text, on_reset)
 
     def answer(self, system: str, messages: list[dict], on_text: OnText | None = None,
                on_reset: Callable[[], None] | None = None, hard: bool = False) -> str:

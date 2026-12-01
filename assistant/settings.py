@@ -68,6 +68,9 @@ DEFAULTS: dict[str, object] = {
     "phone_access": True,
     # How many past exchanges the brain sees.
     "memory_turns": 6,
+    # Strict tool calls at the AI service: "retry" (only when a call had to be
+    # asked for again; fast) or "always" (about one second slower with Claude).
+    "strict_tools": "retry",
     # Names of actions the user switched off.
     "disabled_actions": [],
 }
@@ -75,6 +78,7 @@ DEFAULTS: dict[str, object] = {
 CHOICES: dict[str, set] = {
     "language": {"auto", "en", "hi"},
     "camera_language": {"auto", "en", "hi"},
+    "strict_tools": {"retry", "always"},
     "ai_mode": {"auto", "paid", "free", "offline"},
     "accent": {"cyan", "amber"},
     "voice_en": {"af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george"},

@@ -32,14 +32,35 @@ TOOL_NUDGE = (
 )
 
 
-def call_written_as_text(text: str, tools: list[dict]) -> ToolCall | None:
-    """Read "lock_screen" or "forget_fact about my city" as the tool call it was meant to be.
+CALL_AS_TEXT = re.compile(r"^(\w+)\((.*)\)\.?$", re.DOTALL)
+CALL_INPUT = re.compile(r"(\w+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([\w.+-]+))")
 
-    Only two simple shapes are accepted: a tool name alone, for a tool that
-    needs no input, and a tool name followed by words, for a tool whose only
-    required input is one piece of text. The result still goes through the
-    safety gate like any other call.
+
+def call_written_as_text(text: str, tools: list[dict]) -> ToolCall | None:
+    """Read "lock_screen" or 'cancel_scheduled(about="tea")' as the tool call it was meant to be.
+
+    Three simple shapes are accepted: a tool name alone, for a tool that
+    needs no input; a tool name followed by words, for a tool whose only
+    required input is one piece of text; and name(input="value"), the form
+    used in the examples of the instructions. The text is only read, never
+    run as code, and the result still goes through the safety gate like any
+    other call.
     """
+    written = CALL_AS_TEXT.match(text.strip().strip("`"))
+    if written and any(t["name"] == written.group(1) for t in tools):
+        # The form used in the examples of the instructions: name(input="value", number=5)
+        args: dict = {}
+        for key, quoted, single, bare in CALL_INPUT.findall(written.group(2)):
+            if quoted or single:
+                args[key] = quoted or single
+            elif bare.lower() in ("true", "false"):
+                args[key] = bare.lower() == "true"
+            else:
+                try:
+                    args[key] = int(bare) if bare.lstrip("-").isdigit() else float(bare)
+                except ValueError:
+                    args[key] = bare
+        return ToolCall(written.group(1), args)
     words = text.strip().strip(".`'\"").split()
     if not words:
         return None
@@ -162,7 +183,8 @@ class OllamaProvider(Provider):
     # --- one streamed request ---------------------------------------------
 
     def _chat(self, model: str, messages: list[dict], tools: list[dict] | None,
-              on_text: OnText | None) -> tuple[str, list[ToolCall]]:
+              on_text: OnText | None, output_schema: dict | None = None,
+              ) -> tuple[str, list[ToolCall]]:
         payload: dict = {
             "model": model,
             "messages": messages,
@@ -174,6 +196,8 @@ class OllamaProvider(Provider):
         }
         if tools:
             payload["tools"] = tools
+        if output_schema:
+            payload["format"] = output_schema     # the reply must be JSON of this shape
         if "thinking" in self.abilities(model):
             # Some small models reason at length before every reply. That
             # takes many seconds, which is too slow for a voice assistant.
@@ -223,7 +247,10 @@ class OllamaProvider(Provider):
 
     # --- the three provider functions -------------------------------------
 
-    def pick_action(self, system, messages, tools, on_text=None) -> Decision:
+    def pick_action(self, system, messages, tools, on_text=None, must_call=False,
+                    strict=False) -> Decision:
+        if must_call:
+            return self._forced_choice(system, messages, tools)
         tool_params = [
             {"type": "function",
              "function": {"name": t["name"], "description": t["description"],
@@ -245,6 +272,40 @@ class OllamaProvider(Provider):
         if on_text and text:
             on_text(text)
         return Decision(text=text)
+
+    def _forced_choice(self, system, messages, tools) -> Decision:
+        """Make the model answer with exactly one tool, as JSON held to a schema.
+
+        Ollama can hold the model's output to a JSON schema (it cannot write
+        anything else). This is used for the one retry after the model said
+        "done" without calling a tool: now it must name a tool from the list.
+        """
+        lines = []
+        for tool in tools:
+            inputs = ", ".join(
+                f"{name}: {'/'.join(spec['enum']) if 'enum' in spec else spec.get('type', 'text')}"
+                + ("" if name in tool["parameters"].get("required", []) else " (optional)")
+                for name, spec in tool["parameters"].get("properties", {}).items())
+            lines.append(f"- {tool['name']}({inputs}): {tool['description']}")
+        instruction = (
+            "\n\nAnswer with one JSON object and nothing else, in this form: "
+            '{"tool": "<one tool name from the list>", "input": {<the inputs of that tool>}}.\n'
+            "The tools:\n" + "\n".join(lines))
+        schema = {
+            "type": "object",
+            "properties": {"tool": {"type": "string", "enum": [t["name"] for t in tools]},
+                           "input": {"type": "object"}},
+            "required": ["tool", "input"],
+        }
+        text, _ = self._chat(self.model,
+                             [{"role": "system", "content": system + instruction}, *messages],
+                             None, None, schema)
+        try:
+            choice = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ProviderError("Ollama sent a broken tool choice") from exc
+        args = choice.get("input") if isinstance(choice.get("input"), dict) else {}
+        return Decision(calls=[ToolCall(str(choice.get("tool", "")), args)])
 
     def answer(self, system, messages, on_text=None, hard=False) -> str:
         text, _ = self._chat(

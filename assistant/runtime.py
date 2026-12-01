@@ -72,6 +72,7 @@ class Runtime:
             if self.transcriber is not None and self.transcriber.ready():
                 wake.verifier = self.wake_check
             self.wake = wake
+            core.is_word = wake.knows         # a dictionary for the name repair
 
         def load_voice_lock() -> None:
             from .security.voicelock import VoiceLock

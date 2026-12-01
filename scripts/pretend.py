@@ -34,6 +34,7 @@ def pretend_laptop() -> None:
     laptop.get_brightness = lambda: 50
     laptop.battery = lambda: {"percent": 76, "charging": False, "minutes_left": 180}
     laptop.find_files = lambda query, limit=8: [resume] if query.lower() in resume.name else []
+    laptop.fuzzy_files = lambda query, limit=8: []
     laptop.screenshot = lambda path: (path.parent.mkdir(parents=True, exist_ok=True),
                                       path.write_bytes(b"png"))
     for name in ("open_app", "quit_app", "set_volume", "set_muted", "set_brightness",

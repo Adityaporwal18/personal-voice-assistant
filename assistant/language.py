@@ -69,6 +69,124 @@ class SentenceSplitter:
         self._buffer = ""
 
 
+# --- Hindi letters to English letters -------------------------------------------
+
+_VOWELS = {"अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo", "ए": "e", "ऐ": "ai",
+           "ओ": "o", "औ": "au", "ऋ": "ri", "ऑ": "o", "ऍ": "e"}
+_SIGNS = {"ा": "aa", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo", "े": "e", "ै": "ai", "ो": "o",
+          "ौ": "au", "ृ": "ri", "ॉ": "o", "ॅ": "e"}
+_CONSONANTS = {
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n", "च": "ch", "छ": "chh", "ज": "j",
+    "झ": "jh", "ञ": "n", "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n", "त": "t",
+    "थ": "th", "द": "d", "ध": "dh", "न": "n", "प": "p", "फ": "ph", "ब": "b", "भ": "bh",
+    "म": "m", "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh", "ष": "sh", "स": "s", "ह": "h",
+    "क़": "q", "ख़": "kh", "ग़": "g", "ज़": "z", "ड़": "d", "ढ़": "dh", "फ़": "f",
+}
+_OTHER = {"ं": "n", "ँ": "n", "ः": "h", "।": ".", "॥": ".", "़": "", "ऽ": ""}
+_DIGITS = {chr(0x966 + n): str(n) for n in range(10)}
+_HALANT = "्"
+
+
+def romanize(text: str) -> str:
+    """Write Hindi letters in English letters: "क्रोम खोलो" becomes "krom kholo".
+
+    It is a simple letter-by-letter rule, good enough to compare words. Used
+    so that a command means the same whether speech to text wrote it in
+    Devanagari or in English letters.
+    """
+    if not DEVANAGARI.search(text):
+        return text
+    out: list[str] = []
+    length = len(text)
+    for index, char in enumerate(text):
+        following = text[index + 1] if index + 1 < length else ""
+        if char in _CONSONANTS:
+            # A dot below (nukta) changes the letter: ज + ़ is "z".
+            base = _CONSONANTS.get(char + following, _CONSONANTS[char]) if following == "़" \
+                else _CONSONANTS[char]
+            out.append(base)
+            after = text[index + 2] if following == "़" and index + 2 < length else following
+            at_word_end = not after or not ("ऀ" <= after <= "ॿ")
+            # Each consonant carries an "a", unless a vowel sign or a halant
+            # follows, or the word ends there ("कम" is "kam", not "kama").
+            if after not in _SIGNS and after != _HALANT and not at_word_end:
+                out.append("a")
+        elif char in _SIGNS:
+            out.append(_SIGNS[char])
+        elif char in _VOWELS:
+            out.append(_VOWELS[char])
+        elif char in _OTHER:
+            out.append(_OTHER[char])
+        elif char in _DIGITS:
+            out.append(_DIGITS[char])
+        elif char != _HALANT:
+            out.append(char)
+    return "".join(out)
+
+
+def sound_key(word: str) -> str:
+    """A rough "how it sounds" spelling, so "क्रोम", "krom", "crome" and "Chrome" look alike."""
+    key = romanize(word).lower()
+    key = re.sub(r"[^a-z0-9]", "", key)
+    for old, new in (("chr", "kr"), ("ph", "f"), ("ck", "k"), ("qu", "kw"), ("q", "k"),
+                     ("x", "ks"), ("z", "j"), ("w", "v"), ("ee", "i"), ("oo", "u"), ("aa", "a"),
+                     ("ou", "u"), ("y", "i"), ("ai", "i"), ("th", "t"), ("dh", "d"), ("bh", "b"),
+                     ("gh", "g"), ("kh", "k")):
+        key = key.replace(old, new)
+    key = key.replace("ch", "\x00")                      # keep "ch" as it is
+    key = re.sub(r"c(?=[ei])", "s", key).replace("c", "k").replace("\x00", "ch")
+    key = re.sub(r"(.)\1+", r"\1", key)                  # "tt" -> "t"
+    return key[:1] + re.sub(r"e$", "", key[1:])           # a silent "e" at the end
+
+
+# --- "done" without doing ------------------------------------------------------------
+
+# How a reply starts when it says an action was carried out. If the AI wrote
+# this without calling a tool, nothing really happened.
+_CLAIM_EN = re.compile(
+    r"^(ok(ay)?|sure|alright|got it|all right|yes|no problem)?[\s,.!-]*("
+    r"done\b|all set\b|"
+    r"(i|we)('ve| have| just|'m| am)? ?(now |just |already )?(open|clos|set|start|sav|add|creat|"
+    r"delet|remov|turn|mut|unmut|lock|tak|took|play|remind|schedul|cancel|remember|not|increas|"
+    r"decreas|rais|lower|switch|launch|search|put|made|chang|adjust|quit)(ed|ing|d|e|en)?\b|"
+    r"(playing|launching|muting|locking) |"
+    r"(timer|alarm|reminder|note|volume|brightness|screenshot) (is )?(now )?(set|started|saved|"
+    r"added|created|taken)\b|"
+    r"i('ll| will) remember\b|"
+    r"(the |your |a )?[a-z ]{0,30}(timer|alarm|reminder|note|volume|brightness|screenshot|app|"
+    r"screen|laptop|file|folder|list)( \w+)? (is|has been|was|are|have been) (now )?(set|started|"
+    r"saved|created|taken|added|changed|opened|closed|locked|muted|deleted|removed|cancelled|"
+    r"open|playing|at \d|up|down)\b|"
+    r"(brightness|volume) (up|down|set|is now|to \d)|"
+    r"(playing|opened|closed|locked|muted|saved|added|deleted) )", re.IGNORECASE)
+_CLAIM_HI = re.compile(
+    r"(कर दिया|कर दी|कर दिए|कर दूँगा|खोल दिया|खोल दी|बंद कर दिया|लगा दिया|लगा दी|हो गया|हो गई|"
+    r"चला दिया|चला दी|ले लिया|ले ली|जोड़ दिया|हटा दिया|बना दिया|सेट कर|याद रख(ूँ|ूं|ू)?(गा|गी)|"
+    r"याद रख लिया|कर रहा हूँ|कर रही हूँ|खोल रहा|खोल रही|चला रहा|चला रही|"
+    r"kar diya|kar di\b|khol diya|band kar diya|laga diya|ho gaya|ho gayi|chala diya|le liya|"
+    r"jod diya|hata diya|bana diya|set kar diya|yaad rakh(unga|ungi| liya| lunga)|"
+    r"kar raha hoon|kar rahi hoon|khol raha|khol rahi)")
+# "Opening Chrome", "Setting the timer": a doing-word followed by a name or "the".
+# ("Opening hours are nine to five" is not a claim, so this one minds capital letters.)
+_CLAIM_DOING = re.compile(
+    r"^(Ok(ay)?[,.! ]+|Sure[,.! ]+|Alright[,.! ]+)?(Opening|Closing|Setting|Starting|Saving|"
+    r"Adding|Creating|Deleting|Removing|Turning|Taking|Increasing|Decreasing|Switching|"
+    r"Searching|Cancelling|Canceling|Adjusting|Changing|Quitting|Lowering|Raising) "
+    r"(the |your |a |an |up\b|down\b|it\b|this\b|that\b|now\b|off\b|on\b|[A-Z0-9])")
+_NOT_A_CLAIM = re.compile(r"\b(cannot|can't|can not|could not|couldn't|unable|not able|don't|"
+                          r"do not|did not|didn't|sorry|नहीं कर|नहीं हो|nahi kar|nahi ho)\b",
+                          re.IGNORECASE)
+
+
+def claims_action(reply: str) -> bool:
+    """True when the reply says something was done ("Done.", "I have opened Chrome",
+    "क्रोम खोल दिया"). The brain uses this to catch a "done" with no action behind it."""
+    first = SENTENCE_END.split(reply.strip(), maxsplit=1)[0][:160]
+    if not first or _NOT_A_CLAIM.search(first):
+        return False
+    return bool(_CLAIM_EN.match(first) or _CLAIM_DOING.match(first) or _CLAIM_HI.search(first))
+
+
 # --- yes / no ------------------------------------------------------------
 
 YES_WORDS = {

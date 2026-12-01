@@ -73,6 +73,7 @@ class VoiceLoop:
         self._capture: dict | None = None
         # How loud the user's own voice is (learned from the wake phrase and
         # from each command), and when that was last heard.
+        self._asked = False                 # the last reply was a question to the user
         self._user_level = 0.0
         self._user_level_at = 0.0
         self._woke_by_voice = False
@@ -150,7 +151,8 @@ class VoiceLoop:
                 # "Addressed" means the user clearly spoke to the assistant: with the
                 # wake phrase, the button, an interruption, or to answer a question.
                 addressed = (trigger != "follow" or self._interruption is not None
-                             or self.core.brain.pending() is not None)
+                             or self.core.brain.pending() is not None or self._asked)
+                self._asked = False
                 audio = self._record(follow_up=self._follow_up if trigger == "follow" else 0.0)
                 self._follow_up = 0.0
                 if audio is not None:
@@ -370,8 +372,9 @@ class VoiceLoop:
             return
         # Keep listening for a moment, so a follow-up needs no wake phrase.
         self._follow_up = float(core.settings.get("followup_s"))
-        if reply.pending:
-            # A "yes or no" question is waiting: always listen for the answer.
+        self._asked = bool(reply.expects_answer)
+        if reply.pending or reply.expects_answer:
+            # A question is waiting: always listen for the answer.
             self._follow_up = max(self._follow_up, QUESTION_WAIT)
 
     def _hear(self, audio: np.ndarray):

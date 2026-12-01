@@ -23,6 +23,7 @@ from .safety import Gate
 from .scheduler import Scheduler
 from .security import Security
 from .settings import Settings
+from .understand import Corrections
 
 
 class Core:
@@ -45,6 +46,10 @@ class Core:
         )
         self.log = ActionLog(self.db)
         self.wake_log = WakeLog(self.db)
+        self.corrections = Corrections(self.db)   # what the user taught with "no, I meant ..."
+        # A function "is this a normal English word?" (the wake model's word list,
+        # set when it has loaded). Used so that real words are never "repaired".
+        self.is_word = None
         self.memory = Memory(self.db)
         self.security = Security(self.db, self.settings)
         self.gate = Gate(self)

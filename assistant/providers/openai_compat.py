@@ -11,16 +11,21 @@ import json
 
 import httpx
 
-from .base import Decision, OnText, Provider, ProviderError, ToolCall
+from .base import Decision, OnText, Provider, ProviderError, ToolCall, strict_schema
 
 
 class OpenAICompatProvider(Provider):
+    supports_strict = True   # set to False for a service known not to have a strict mode
     base_url = ""        # for example https://api.groq.com/openai/v1
     model = ""           # model for commands and replies
     vision_model = ""    # model for photos ("" = this service cannot see)
 
     def __init__(self, transport: httpx.BaseTransport | None = None):
         self._transport = transport  # tests pass a fake transport here
+        # Does this service accept "strict" tool schemas and a forced tool
+        # call? Tried once; if it says no, the plain form is used from then on.
+        self.strict_tools = self.supports_strict
+        self.can_force = True
 
     def api_key(self) -> str:
         raise NotImplementedError
@@ -105,20 +110,46 @@ class OpenAICompatProvider(Provider):
     def _with_system(system: str, messages: list[dict]) -> list[dict]:
         return [{"role": "system", "content": system}, *messages]
 
-    def pick_action(self, system, messages, tools, on_text=None) -> Decision:
-        payload = {
-            "model": self.model,
-            "messages": self._with_system(system, messages),
-            "tools": [
-                {"type": "function",
-                 "function": {"name": t["name"], "description": t["description"],
-                              "parameters": t["parameters"]}}
-                for t in tools
-            ],
-            "tool_choice": "auto",
-        }
-        text, calls = self._chat(payload, on_text)
-        return Decision(text=text, calls=calls)
+    def _tool_params(self, tools: list[dict], strict: bool) -> list[dict]:
+        if not (strict and self.strict_tools):
+            return [{"type": "function",
+                     "function": {"name": t["name"], "description": t["description"],
+                                  "parameters": t["parameters"]}} for t in tools]
+        # Strict: the service itself guarantees that a call matches the schema.
+        return [{"type": "function",
+                 "function": {"name": t["name"], "description": t["description"], "strict": True,
+                              "parameters": strict_schema(t["parameters"], all_required=True)}}
+                for t in tools]
+
+    def pick_action(self, system, messages, tools, on_text=None, must_call=False,
+                    strict=False) -> Decision:
+        strict = strict or must_call
+        for _attempt in range(3):
+            payload = {
+                "model": self.model,
+                "messages": self._with_system(system, messages),
+                "tools": self._tool_params(tools, strict),
+                "tool_choice": "required" if must_call and self.can_force else "auto",
+            }
+            try:
+                text, calls = self._chat(payload, on_text)
+            except ProviderError as exc:
+                # A service that does not know "strict" or "required" answers
+                # with a 400. Fall back to the plain form and ask again.
+                if "error 400" not in str(exc) and "error 422" not in str(exc):
+                    raise
+                if strict and self.strict_tools:
+                    self.strict_tools = False
+                elif must_call and self.can_force:
+                    self.can_force = False
+                else:
+                    raise
+                continue
+            for call in calls:
+                # Strict mode writes "null" for an input that was left out.
+                call.args = {k: v for k, v in call.args.items() if v is not None}
+            return Decision(text=text, calls=calls)
+        raise ProviderError(f"{self.label} did not accept the tool list", "error")
 
     def answer(self, system, messages, on_text=None, hard=False) -> str:
         payload = {"model": self.model, "messages": self._with_system(system, messages)}

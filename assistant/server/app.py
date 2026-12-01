@@ -485,6 +485,17 @@ def create_app(core, runtime=None) -> FastAPI:
         wake_samples.clear()
         return {"ok": True}
 
+    @app.get("/api/corrections")
+    def corrections(who: Client = Depends(client)):
+        """What the user taught with "no, I meant ..."."""
+        return [{"id": row["id"], "heard": row["heard"], "meant": row["meant"],
+                 "kind": row["kind"], "ts": row["ts"]} for row in core.corrections.all()]
+
+    @app.delete("/api/corrections/{correction_id}")
+    def forget_correction(correction_id: int, who: Client = Depends(laptop_only)):
+        core.corrections.remove(correction_id)
+        return {"ok": True}
+
     @app.get("/api/actions")
     def actions(who: Client = Depends(client)):
         disabled = set(core.settings.get("disabled_actions"))

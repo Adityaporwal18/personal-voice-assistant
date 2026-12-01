@@ -26,6 +26,7 @@ class FakeProvider(Provider):
         self._configured = configured
         self._partial = partial_before_fail
         self.log: list[tuple] = []   # every call made to this provider
+        self.asked: list[dict] = []  # how each "pick an action" call was made
 
     def configured(self) -> bool:
         return self._configured
@@ -36,11 +37,18 @@ class FakeProvider(Provider):
                 on_text(self._partial)
             raise ProviderError(f"{self.name} failed ({self._fail})", self._fail)
 
-    def pick_action(self, system, messages, tools, on_text=None) -> Decision:
+    def pick_action(self, system, messages, tools, on_text=None, must_call=False,
+                    strict=False) -> Decision:
         self.log.append(("pick_action", system, messages, tools))
+        self.asked.append({"must_call": must_call, "strict": strict,
+                           "tools": [t["name"] for t in tools]})
         self._maybe_fail(on_text)
         user_text = messages[-1]["content"]
-        decision = self._decide(user_text) if callable(self._decide) else self._decide
+        if isinstance(self._decide, list):
+            # A list is a script: one answer per call, the last one repeated.
+            decision = self._decide.pop(0) if len(self._decide) > 1 else self._decide[0]
+        else:
+            decision = self._decide(user_text) if callable(self._decide) else self._decide
         decision = decision or Decision(text=self._reply)
         if decision.text and on_text:
             on_text(decision.text)

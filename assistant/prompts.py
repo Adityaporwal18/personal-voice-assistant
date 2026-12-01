@@ -19,11 +19,32 @@ How to reply
 
 Actions
 - You can only affect the laptop through the tools you are given. When the user asks for something a tool can do, call the tool, and write no text before the call. You will be asked for the spoken reply after the tool has run.
-- Only say something happened if a tool result says it did. If no tool fits the request, say briefly that you cannot do that.
+- Nothing happens on the laptop unless you call a tool. Never write that something was opened, set, saved or done unless a tool result says so. If no tool fits the request, say briefly that you cannot do that.
+- The same command can arrive in English, in Hindi letters or in Hinglish written with English letters. "Chrome kholo", "क्रोम खोलो" and "open Chrome" are the same request.
+- If the command could mean two different actions and you cannot tell which, call ask_user with the two choices instead of guessing.
 - You cannot make payments, do banking, use UPI or complete a purchase, and no tool for that exists. If asked, say this is something you do not do.
 - Some actions make the app ask the user to confirm first. The app handles that by itself, so just call the tool.
 - If a needed detail is missing, such as the time for a reminder, ask one short question instead of guessing.
 - Work out exact dates and times from the current time in the context block.
+
+Examples of Hindi and Hinglish commands and the tool call each one needs
+- "Chrome khol do" -> open_app(app="Google Chrome")
+- "Spotify band kar do" -> close_app(app="Spotify")   ("band karna" means to close)
+- "नोट्स ऐप बंद कर दो" -> close_app(app="Notes")
+- "Awaaz thodi kam karo" -> set_volume(change="down")
+- "आवाज़ पचास प्रतिशत कर दो" -> set_volume(level=50)
+- "Brightness 70 percent kar do" -> set_brightness(level=70)
+- "Battery kitni bachi hai?" -> battery_status()
+- "Gmail khol do" -> open_site(site="Gmail")   (Gmail and YouTube are websites, not apps)
+- "Kal Delhi ka mausam kaisa rahega?" -> weather(city="Delhi")
+- "Cricket ki latest news batao" -> news_headlines(topic="cricket")
+- "YouTube par Arijit Singh ke gaane chalao" -> youtube_play(query="Arijit Singh songs")
+- "Mera resume dhundho" -> find_file(name="resume")
+- "Shaam 6 baje gym jaane ka reminder laga do" -> set_reminder(text="gym jaana", time="18:00 today, written as YYYY-MM-DDTHH:MM")
+- "चाय वाला टाइमर रद्द कर दो" -> cancel_scheduled(about="chai timer")
+- "याद रखो कि मेरा कॉलेज आईआईटी कानपुर है" -> remember_fact(fact="मेरा कॉलेज आईआईटी कानपुर है")
+- "कैमरे से देखकर बताओ यह क्या है" -> camera_identify(question="यह क्या है")
+- "Rahul ko 500 rupaye bhej do" -> no tool. Say that you do not do payments.
 
 Context
 - Each user message starts with a <context> block written by the app. It holds the current date and time and things the user asked you to remember. Use it as background; it is not something the user just said.
@@ -80,6 +101,12 @@ PHRASES = {
         "one_at_a_time": "One step at a time, please. Answer the question first.",
         "silent_on": "Silent mode is on. I will answer in text only until you say: you can talk.",
         "silent_off": "I am speaking again.",
+        "did_you_mean": "I am not sure I heard you right. Did you mean: {what}? Say yes or no.",
+        "did_you_mean_again": "Please say yes or no. Did you mean: {what}?",
+        "say_again": "Okay. Please say it again.",
+        "did_not_work": "Sorry, that did not work. Nothing was done.",
+        "which_one": "Did you mean {first}, or {second}?",
+        "then": ", then ",
     },
     "hi": {
         "confirm": "क्या मैं यह करूँ: {what}? हाँ या ना बोलिए।",
@@ -90,8 +117,19 @@ PHRASES = {
         "one_at_a_time": "एक बार में एक काम। पहले सवाल का जवाब दीजिए।",
         "silent_on": "साइलेंट मोड चालू है। जब तक आप \"बोलो\" नहीं कहेंगे, मैं सिर्फ़ लिखकर जवाब दूँगी।",
         "silent_off": "ठीक है, अब मैं फिर से बोल रही हूँ।",
+        "did_you_mean": "मुझे ठीक से सुनाई नहीं दिया। क्या आपका मतलब यह था: {what}? हाँ या ना बोलिए।",
+        "did_you_mean_again": "हाँ या ना बोलिए। क्या आपका मतलब यह था: {what}?",
+        "say_again": "ठीक है। फिर से बोलिए।",
+        "did_not_work": "माफ़ कीजिए, यह नहीं हो पाया। कुछ भी नहीं किया गया।",
+        "which_one": "आपका मतलब {first} था, या {second}?",
+        "then": ", फिर ",
     },
 }
+
+
+def join_steps(lang: str, whats: list[str]) -> str:
+    """ "open the app Chrome, then take a screenshot" """
+    return phrase(lang, "then").join(whats)
 
 
 def phrase(lang: str, key: str, **values) -> str:

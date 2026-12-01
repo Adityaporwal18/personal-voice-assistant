@@ -10,6 +10,11 @@ class GeminiProvider(OpenAICompatProvider):
     name = "gemini"
     label = "Gemini"
     base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+    # Gemini's OpenAI-style endpoint has no strict mode. Given a schema where
+    # every input is "required or null", it fills in every input instead of
+    # leaving some out (seen in a live test). So the plain schema is sent, and
+    # the app's own check enforces it.
+    supports_strict = False
 
     def __init__(self, transport=None):
         super().__init__(transport)

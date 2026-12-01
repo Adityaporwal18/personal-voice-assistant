@@ -13,10 +13,13 @@ GROUP = "Apps and system"
 
 def _resolve_app(ctx, args: dict) -> dict:
     """Turn a spoken app name into the real name of an installed app."""
-    real = laptop.find_app(args["app"])
-    if real is None:
+    matches = laptop.match_apps(args["app"])
+    if not matches:
         raise ActionError(f"I could not find an app called {args['app']} on this laptop.")
-    return {**args, "app": real}
+    if len(matches) > 1:
+        # Two apps are equally close to what was heard: ask instead of guessing.
+        raise ActionError(f"Did you mean {matches[0]} or {matches[1]}?")
+    return {**args, "app": matches[0]}
 
 
 def _resolve_running_app(ctx, args: dict) -> dict:
@@ -119,7 +122,7 @@ def take_screenshot(ctx) -> ActionResult:
 
 @action("battery_status", GROUP,
         "Tell the battery level and whether the laptop is charging.",
-        describe=lambda a: "check the battery")
+        describe=lambda a: "check the battery", readonly=True)
 def battery_status(ctx) -> ActionResult:
     info = laptop.battery()
     state = "charging" if info["charging"] else "on battery"

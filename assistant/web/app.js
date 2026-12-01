@@ -198,6 +198,9 @@ function onEvent(event) {
     case "mic_level":
       showMicLevel(event);
       break;
+    case "learned":
+      if (mine(event)) toast(`Learned for next time: "${event.heard}" means "${event.meant}".`);
+      break;
     case "quit":
       showStopped();
       break;
@@ -211,6 +214,7 @@ function onEvent(event) {
 
 function beginExchange(heard) {
   $("t-heard").textContent = heard;
+  $("t-understood").hidden = true;
   $("t-reply").textContent = "";
   $("t-reply").classList.add("streaming");
   $("t-actions").innerHTML = "";
@@ -235,6 +239,9 @@ function finishExchange(reply) {
   if (reply.heard !== undefined && reply.heard !== "" ) $("t-heard").textContent = reply.heard;
   $("t-reply").textContent = reply.text || "";
   $("t-reply").classList.remove("streaming");
+  // When a misheard name was repaired, show what the command became.
+  $("t-understood").hidden = !reply.understood;
+  if (reply.understood) $("t-understood").innerHTML = `understood as: <b>${esc(reply.understood)}</b>`;
   $("t-actions").innerHTML = chipsHtml(reply.actions);
   showPending(reply.pending);
   if (reply.provider) $("p-provider").textContent = reply.provider;
@@ -621,6 +628,7 @@ function renderActivity() {
     exchanges.push({
       ts: turn.ts, said: turn.text, reply: reply?.text || "", provider: reply?.provider || "",
       stt: turn.meta?.stt || null, timing: reply?.meta?.timing || null,
+      understood: turn.meta?.understood || "",
       device: devices[turn.device] || turn.device,
       actions: actions.filter((a) => a.device === turn.device && a.ts >= turn.ts - 0.5 && a.ts < end)
         .sort((a, b) => a.ts - b.ts),
@@ -642,6 +650,7 @@ function renderActivity() {
 // One small line under each exchange: who heard it, and how long each step took.
 function detailLine(item) {
   const parts = [];
+  if (item.understood) parts.push(`understood as: ${esc(item.understood)}`);
   if (item.stt) parts.push(`heard by ${esc(item.stt.engine_label)} (${Math.round(item.stt.confidence * 100)}% sure)`);
   const t = item.timing;
   if (t) {
@@ -1018,6 +1027,7 @@ async function loadSettings() {
     $("stt-line").textContent = `The next command will be heard by: ${stt.label || "not loaded"}.`
       + (stt.cloud_error ? ` The cloud engine failed last time (${stt.cloud_error}), so the laptop is used for a minute.` : "");
     startMicMeter();
+    loadCorrections();
     setSliders(settings);
     for (const key of SWITCHES) if ($(`set-${key}`) && key in settings) $(`set-${key}`).checked = settings[key];
     $("barge-hint").hidden = !store.me.local;
@@ -1159,6 +1169,21 @@ $("save-words").addEventListener("click", async () => {
 });
 $("save-contacts").addEventListener("click", async () => {
   if (await saveSetting("contacts", $("set-contacts").value.trim())) toast("Names saved.");
+});
+
+async function loadCorrections() {
+  const rows = await run(() => api("/api/corrections"));
+  if (!rows) return;
+  $("corrections-box").hidden = !rows.length;
+  $("corrections-list").innerHTML = rows.map((row) => `<li>
+    <span class="grow">"${esc(row.heard)}"<small>means: ${esc(row.meant)}</small></span>
+    ${store.me.local ? `<button class="btn" data-forget="${row.id}">Forget</button>` : ""}</li>`).join("");
+}
+$("corrections-list").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-forget]");
+  if (!button) return;
+  await run(() => api(`/api/corrections/${button.dataset.forget}`, { method: "DELETE" }));
+  loadCorrections();
 });
 
 // The live microphone meter. The backend sends levels for 20 seconds at a time,

@@ -262,9 +262,14 @@ def test_only_one_question_at_a_time(data_dir, laptop):
                           ToolCall("close_app", {"app": "notes"})])
     core, _ = make_core(data_dir, decide=two)
     reply = core.brain.handle("close chrome and notes")
-    assert [o.status for o in reply.outcomes] == ["asked", "blocked"]
-    core.brain.handle("yes")
+    # The first step asks. The second waits for that answer, then asks too.
+    assert [o.status for o in reply.outcomes] == ["asked"] and "Chrome" in reply.text
+    reply = core.brain.handle("yes")
     assert laptop.did("quit_app") == [("quit_app", "Google Chrome")]
+    assert reply.pending is not None and "Notes" in reply.text
+    assert [o.status for o in reply.outcomes] == ["done", "asked"]
+    core.brain.handle("yes")
+    assert laptop.did("quit_app") == [("quit_app", "Google Chrome"), ("quit_app", "Notes")]
 
 
 # --- free models read back more ----------------------------------------------

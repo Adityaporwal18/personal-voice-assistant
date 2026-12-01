@@ -1,10 +1,14 @@
 """The brain: turns one command into a reply and, maybe, actions.
 
 Steps for one command:
-  1. If a "yes or no" question is waiting, read the answer (in code, not by AI).
-  2. Ask the AI service to reply or to pick actions from the allowlist.
-  3. Send each picked action through the safety gate.
-  4. Run what was allowed, ask about what needs confirmation.
+  1. Rules in code, with no AI: "stop", "no, I meant ...", a waiting "yes or
+     no" question, "don't talk", "switch to free mode".
+  2. Repair the text: corrections the user taught, and misheard names.
+  3. Ask the AI service to reply or to pick actions from the allowlist.
+     If it says "done" without picking an action, ask once more. If it still
+     does not pick one, say honestly that it did not work.
+  4. Send each picked action through the safety gate, in order. Run what is
+     allowed. Stop and ask at a step that needs confirmation.
   5. Ask the AI for the spoken reply, this time with no tools available.
 
 Step 5 has no tools on purpose. Action results can contain text from websites,
@@ -17,27 +21,126 @@ import re
 import threading
 import time
 
-from . import language, prompts
-from .actions.registry import REGISTRY
-from .providers.base import OnText, ToolCall
+from . import language, prompts, understand
+from .actions.registry import REGISTRY, ActionError, validate_args
+from .providers.base import Decision, OnText, ToolCall
 from .providers.router import NoProviderError
 from .types import Outcome, Reply, Source
 
-MODE_PHRASE = re.compile(r"\b(auto|automatic|paid|free|offline)\s+(only\s+)?mode\b")
-PRIVATE_PHRASE = re.compile(r"\bprivate\s+mode\b")
-SWITCH_WORD = re.compile(r"\b(switch|change|go to|go into|turn|enable|disable|start|stop|"
-                         r"on|off|karo|kar|chalu|band|lagao|hatao)\b")
-QUESTION_WORD = re.compile(r"\b(what|how|why|which|when|explain|kya|kaise|kyun|kyu)\b")
+MODE_PHRASE = re.compile(r"(?<!\S)(auto|automatic|paid|free|offline|ऑटो|पेड|फ्री|फ़्री|ऑफलाइन|ऑफ़लाइन)"
+                         r"\s+(only\s+)?(mode|मोड)(?!\S)")
+PRIVATE_PHRASE = re.compile(r"(?<!\S)(private|प्राइवेट)\s+(mode|मोड)(?!\S)")
+SWITCH_WORD = re.compile(r"(?<!\S)(switch|change|go to|go into|turn|enable|disable|start|stop|"
+                         r"on|off|karo|kar|chalu|band|lagao|hatao|करो|कर|चालू|बंद|लगाओ|हटाओ|"
+                         r"स्विच|ऑन|ऑफ)(?!\S)")
+QUESTION_WORD = re.compile(r"(?<!\S)(what|how|why|which|when|explain|kya|kaise|kyun|kyu|क्या|"
+                           r"कैसे|क्यों)(?!\S)")
+MODE_NAMES = {"automatic": "auto", "ऑटो": "auto", "पेड": "paid", "फ्री": "free", "फ़्री": "free",
+              "ऑफलाइन": "offline", "ऑफ़लाइन": "offline"}
+
+# "No, I meant Chrome" / "nahi, mera matlab Chrome tha"
+MEANT = re.compile(
+    r"^(no|nope|nahi|nahin|nahi nahi|arre nahi|नहीं|नही)?[\s,.!]*"
+    r"(i meant|i mean|i said|what i meant was|maine kaha|maine bola|mera matlab|मैंने कहा|"
+    r"मैंने बोला|मेरा मतलब)[\s,:]+(?P<meant>.+?)[\s.!]*$", re.IGNORECASE)
+MEANT_TAIL = re.compile(r"\s+(tha|thi|hai|था|थी|है)$", re.IGNORECASE)
 
 PENDING_SECONDS = 45     # how long a "yes or no" question stays open
 MAX_ACTIONS = 3          # most actions accepted from one command
+LOW_CONFIDENCE = 0.45    # below this, speech to text was probably wrong
+
+# Two extra tools that are not laptop actions. They are handled here in the
+# brain and never reach the safety gate.
+ASK_USER = {
+    "name": "ask_user",
+    "description": (
+        "Ask the user one short question instead of acting. Use it only when the command "
+        "could mean two different actions and you cannot tell which, or when a needed "
+        "detail is missing. Give the two (or three) choices in the user's language."),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "question": {"type": "string", "maxLength": 200,
+                         "description": "The question, in the user's language"},
+            "choice_1": {"type": "string", "maxLength": 80},
+            "choice_2": {"type": "string", "maxLength": 80},
+        },
+        "required": ["question"],
+        "additionalProperties": False,
+    },
+}
+REPLY_IN_WORDS = {
+    "name": "reply_in_words",
+    "description": (
+        "Answer in words, without doing anything on the laptop. Use it when no other tool "
+        "fits: for a question, or to say that you cannot do something."),
+    "parameters": {
+        "type": "object",
+        "properties": {"text": {"type": "string", "maxLength": 1200}},
+        "required": ["text"],
+        "additionalProperties": False,
+    },
+}
+RETRY_CLAIM = (
+    "You wrote that as if it was done, but you did not call a tool, so nothing has happened "
+    "on the laptop. Call the right tool now. If no tool can do what the user asked, say so "
+    "plainly instead.")
+RETRY_INVALID = (
+    "That tool call was not valid: {problem} Call the tool again with correct inputs, using "
+    "only the inputs listed in its schema.")
+
+
+class _Hold:
+    """Holds back the start of a reply until it is clear that it is not a false "done".
+
+    Text normally streams straight to the voice. But "Done, Chrome is open"
+    with no action behind it must not be spoken. So the first sentence is
+    looked at first: if it reads like "I did it", everything is kept until
+    the brain has checked that an action really was picked.
+    """
+
+    def __init__(self, on_text: OnText | None):
+        self._on_text = on_text
+        self._buffer = ""
+        self._decided = False      # the first sentence was judged
+        self.holding = False       # it looked like a claim: keep everything
+
+    def feed(self, piece: str) -> None:
+        if self._decided and not self.holding:
+            if self._on_text:
+                self._on_text(piece)
+            return
+        self._buffer += piece
+        if not self._decided and (language.SENTENCE_END.search(self._buffer)
+                                  or len(self._buffer) > 100):
+            self._decided = True
+            self.holding = language.claims_action(self._buffer)
+            if not self.holding:
+                self.release()
+
+    def release(self) -> None:
+        """Let the kept text through."""
+        self._decided, self.holding = True, False
+        if self._buffer and self._on_text:
+            self._on_text(self._buffer)
+        self._buffer = ""
+
+    def drop(self) -> None:
+        self._buffer = ""
+        self._decided, self.holding = False, False
+
+    @property
+    def spoke(self) -> bool:
+        """True when some text already went out to the voice."""
+        return self._decided and not self.holding
 
 
 class Brain:
     def __init__(self, core):
         self.core = core
         self._lock = threading.Lock()        # one command at a time
-        self._pending: dict | None = None    # the action waiting for "yes"
+        self._pending: dict | None = None    # the question waiting for "yes"
+        self._last_said: dict[str, str] = {}  # the last command of each device, as heard
 
     # --- public --------------------------------------------------------------
 
@@ -51,7 +154,14 @@ class Brain:
         with self._lock:
             lang = language.detect(text)
             self.core.last_lang[source.device] = lang
+            heard = text
             reply = self._stop_word(text, source, lang, on_text)
+            if reply is None:
+                meant = self._correction(text, source)
+                if meant is not None:
+                    # "No, I meant ...": the corrected command is handled now.
+                    text = meant
+                    lang = language.detect(text)
             if reply is None:
                 reply = self._answer_pending(text, source, lang, on_text, on_reset)
             if reply is None:
@@ -59,11 +169,19 @@ class Brain:
             if reply is None:
                 reply = self._mode_switch(text, source, on_text)
             if reply is None:
-                reply = self._think(text, source, lang, on_text, on_reset)
+                understood = understand.improve(self.core, text)
+                reply = self._think(understood, source, lang, on_text, on_reset)
+                if understood != heard:
+                    reply.understood = understood
+                text = understood
             reply.lang = language.voice_lang(reply.text) if reply.text else lang
+            if not reply.stopped:
+                self._last_said[source.device] = text
             memory = self.core.memory
-            memory.add_turn("user", text, device=source.device,
-                            meta={"stt": source.heard} if source.heard else None)
+            meta = {"stt": source.heard} if source.heard else {}
+            if reply.understood:
+                meta["understood"] = reply.understood
+            memory.add_turn("user", heard, device=source.device, meta=meta or None)
             reply.turn_id = memory.add_turn("assistant", reply.text, reply.provider,
                                             source.device)
             return reply
@@ -77,51 +195,11 @@ class Brain:
         """The question that is waiting, for the app to show."""
         pending = self._pending
         if pending and time.time() - pending["at"] <= PENDING_SECONDS:
-            return {"action": pending["action"].name, "what": pending["what"],
-                    "device": pending["device"]}
+            return {"action": pending["steps"][0]["action"].name, "what": pending["what"],
+                    "device": pending["device"], "kind": pending["kind"]}
         return None
 
-    # --- step 1: a waiting yes/no question -----------------------------------
-
-    def _answer_pending(self, text, source, lang, on_text, on_reset) -> Reply | None:
-        pending = self._pending
-        if pending is None:
-            return None
-        log = self.core.log
-        expired = time.time() - pending["at"] > PENDING_SECONDS
-        if expired or pending["device"] != source.device:
-            if expired:
-                self._pending = None
-                log.add(pending["action"].name, pending["args"], "denied",
-                        "no answer in time", pending["provider"], pending["device"])
-            return None
-
-        answer = language.yes_or_no(text)
-        if answer == "unclear" and not pending["asked_again"]:
-            pending["asked_again"] = True
-            pending["at"] = time.time()
-            return self._fixed(prompts.phrase(pending["lang"], "confirm_again",
-                                              what=pending["what"]),
-                               on_text, pending=self.pending())
-
-        self._pending = None
-        if answer != "yes":
-            log.add(pending["action"].name, pending["args"], "denied",
-                    "the user said no" if answer == "no" else "no clear yes",
-                    pending["provider"], pending["device"])
-            self.core.events.publish("action", action=pending["action"].name,
-                                     status="denied", message="Cancelled")
-            if answer == "no":
-                return self._fixed(prompts.phrase(lang, "cancelled"), on_text)
-            return None   # not an answer at all: treat it as a new command
-
-        outcome = self.core.gate.run(pending["action"], pending["args"], source,
-                                     pending["provider"], on_text)
-        self._publish(outcome)
-        return self._reply_for(pending["text"], "", [outcome], pending["provider"],
-                               on_text, on_reset)
-
-    # --- "stop", and silent mode ---------------------------------------------
+    # --- rules in code: stop, corrections, yes/no, silent mode, AI mode ----------
 
     def _stop_word(self, text, source, lang, on_text) -> Reply | None:
         """ "Stop", "chup", "bas": nothing to do here except cancel a waiting question.
@@ -133,13 +211,89 @@ class Brain:
             return None
         pending = self._pending
         if pending is not None and pending["device"] == source.device:
-            self._pending = None
-            self.core.log.add(pending["action"].name, pending["args"], "denied",
-                              "the user said stop", pending["provider"], pending["device"])
-            self.core.events.publish("action", action=pending["action"].name,
-                                     status="denied", message="Cancelled")
+            self._cancel_pending("the user said stop")
             return self._fixed(prompts.phrase(lang, "cancelled"), on_text)
         return Reply(stopped=True)
+
+    def _correction(self, text: str, source: Source) -> str | None:
+        """ "No, I meant Chrome": learn the correction and return the command that was meant.
+
+        A single word ("Chrome") replaces the word it sounds like in the last
+        command. A whole sentence replaces the last command. Both are saved,
+        so the same mishearing is put right by itself next time.
+        """
+        match = MEANT.match(text)
+        previous = self._last_said.get(source.device, "")
+        if not match or not previous:
+            return None
+        meant = MEANT_TAIL.sub("", match.group("meant").strip(" .,!?\"'"))
+        if not meant:
+            return None
+        corrections = self.core.corrections
+        if len(meant.split()) <= 2:
+            wrong = understand.word_that_was_wrong(previous, meant)
+            if wrong is None:
+                return None
+            corrections.add(wrong, meant, "word")
+            command = " ".join(meant if token.strip(".,!?।\"'()") == wrong else token
+                               for token in previous.split())
+        else:
+            corrections.add(previous, meant, "phrase")
+            command = meant
+        if self._pending is not None and self._pending["device"] == source.device:
+            self._cancel_pending("the user corrected the command")
+        self.core.log.add("correction", {"heard": previous, "meant": command}, "done",
+                          "learned for next time", device=source.device)
+        self.core.events.publish("learned", heard=previous, meant=command, device=source.device)
+        return command
+
+    def _cancel_pending(self, reason: str) -> None:
+        pending, self._pending = self._pending, None
+        if pending is None:
+            return
+        for step in pending["steps"]:
+            self.core.log.add(step["action"].name, step["args"], "denied", reason,
+                              pending["provider"], pending["device"])
+        self.core.events.publish("action", action=pending["steps"][0]["action"].name,
+                                 status="denied", message="Cancelled")
+
+    def _answer_pending(self, text, source, lang, on_text, on_reset) -> Reply | None:
+        pending = self._pending
+        if pending is None:
+            return None
+        expired = time.time() - pending["at"] > PENDING_SECONDS
+        if expired or pending["device"] != source.device:
+            if expired:
+                self._cancel_pending("no answer in time")
+            return None
+
+        answer = language.yes_or_no(text)
+        if answer == "unclear" and not pending["asked_again"]:
+            pending["asked_again"] = True
+            pending["at"] = time.time()
+            again = "did_you_mean_again" if pending["kind"] == "meant" else "confirm_again"
+            return self._fixed(prompts.phrase(pending["lang"], again, what=pending["what"]),
+                               on_text, pending=self.pending())
+
+        if answer != "yes":
+            self._cancel_pending("the user said no" if answer == "no" else "no clear yes")
+            if answer != "no":
+                return None   # not an answer at all: treat it as a new command
+            key = "say_again" if pending["kind"] == "meant" else "cancelled"
+            reply = self._fixed(prompts.phrase(lang, key), on_text)
+            reply.expects_answer = pending["kind"] == "meant"
+            return reply
+
+        # Yes. Run exactly what the question named, then carry on with the rest.
+        self._pending = None
+        outcomes = list(pending["done"])
+        for step in pending["steps"]:
+            outcome = self.core.gate.run(step["action"], step["args"], source,
+                                         pending["provider"], on_text)
+            self._publish(outcome)
+            outcomes.append(outcome)
+        return self._run_steps(pending["rest"], pending["text"], source, pending["lang"],
+                               pending["provider"], on_text, on_reset, outcomes, "")
 
     def _voice_switch(self, text, source, lang, on_text) -> Reply | None:
         """ "Don't talk" and "you can talk" are understood here in code.
@@ -151,16 +305,13 @@ class Brain:
         wanted = language.silent_request(text, silent_now)
         if wanted is None:
             return None
-        outcome = self._do(ToolCall("set_silent_mode", {"on": wanted}), text, source, lang,
-                           "rule", on_text)
-        self._publish(outcome)
+        outcome = self._run_now(ToolCall("set_silent_mode", {"on": wanted}), source, "rule",
+                                on_text)
         said = (prompts.phrase(lang, "silent_on" if wanted else "silent_off")
                 if outcome.status == "done" else outcome.message)
         if on_text:
             on_text(said)
         return Reply(text=said, provider="", outcomes=[outcome])
-
-    # --- spoken mode switches ------------------------------------------------
 
     def _mode_switch(self, text, source, on_text) -> Reply | None:
         """ "Switch to free mode" and "private mode on" are understood here in code.
@@ -169,46 +320,118 @@ class Brain:
         answer (for example: Paid only mode after the credit has run out).
         The request still goes through the safety gate and the action log.
         """
-        words = text.lower()
+        words = " ".join(language.plain_words(text))
         # A question about a mode ("what is free mode?") is not a switch.
         if len(words.split()) > 9 or QUESTION_WORD.search(words) or not SWITCH_WORD.search(words):
             return None
         call = None
         mode = MODE_PHRASE.search(words)
-        private = PRIVATE_PHRASE.search(words)
-        if private:
-            off = bool(re.search(r"\b(off|band|stop|disable|hatao)\b", words))
+        if PRIVATE_PHRASE.search(words):
+            off = bool(re.search(r"(?<!\S)(off|band|stop|disable|hatao|बंद|ऑफ|हटाओ)(?!\S)", words))
             call = ToolCall("set_private_mode", {"on": not off})
         elif mode:
-            name = {"automatic": "auto"}.get(mode.group(1), mode.group(1))
-            call = ToolCall("set_ai_mode", {"mode": name})
+            call = ToolCall("set_ai_mode", {"mode": MODE_NAMES.get(mode.group(1), mode.group(1))})
         if call is None:
             return None
-        outcome = self._do(call, text, source, "en", "rule", on_text)
-        self._publish(outcome)
+        outcome = self._run_now(call, source, "rule", on_text)
         if on_text:
             on_text(outcome.message)
         return Reply(text=outcome.message, provider="", outcomes=[outcome])
 
-    # --- steps 2 to 5 --------------------------------------------------------
+    def _run_now(self, call: ToolCall, source, provider, on_text) -> Outcome:
+        """Check and run one action picked by a rule (these never need a question)."""
+        verdict = self.core.gate.check(call, source, provider)
+        if verdict.status in ("allow", "confirm"):
+            outcome = self.core.gate.run(verdict.action, verdict.args, source, provider, on_text)
+        else:
+            outcome = Outcome(call.name, "blocked" if verdict.status == "block" else "failed",
+                              verdict.reason)
+        self._publish(outcome)
+        return outcome
+
+    # --- asking the AI ---------------------------------------------------------
 
     def _context(self) -> str:
         settings, memory = self.core.settings, self.core.memory
         return prompts.context_block(str(settings.get("home_city")),
                                      [fact["text"] for fact in memory.facts()])
 
+    def _tools(self) -> list[dict]:
+        disabled = set(self.core.settings.get("disabled_actions"))
+        tools = [act.tool() for act in REGISTRY.values() if act.name not in disabled]
+        return [*tools, ASK_USER]
+
+    def _problem_with(self, decision: Decision) -> str:
+        """What is wrong with the AI's answer, in words for the retry. "" when it is fine."""
+        if decision.hard:
+            return ""
+        if not decision.calls:
+            return RETRY_CLAIM if language.claims_action(decision.text) else ""
+        for call in decision.calls[:MAX_ACTIONS]:
+            act = REGISTRY.get(str(call.name)) or REGISTRY.get(str(call.name).lower())
+            if act is None:
+                continue          # internal tools, and unknown names (the gate refuses those)
+            try:
+                validate_args(act, call.args)
+            except ActionError as exc:
+                return RETRY_INVALID.format(problem=str(exc) + ".")
+        return ""
+
+    def _decide(self, system, messages, lang, on_text, on_reset) -> tuple[Decision | None, str]:
+        """Ask the AI what to do. Returns (decision, service), or (None, "") if no service works.
+
+        One retry: when the AI claims an action without picking one, or picks
+        one with inputs that do not match the schema. The retry uses strict
+        tool calls and, where the service can, forces a tool call.
+        """
+        router, tools = self.core.router, self._tools()
+        always_strict = self.core.settings.get("strict_tools") == "always"
+        hold = _Hold(on_text)
+
+        def reset() -> None:
+            hold.drop()
+            if on_reset:
+                on_reset()
+
+        decision = router.pick_action(system, messages, tools, hold.feed, reset,
+                                      strict=always_strict)
+        provider = router.last_used
+        problem = self._problem_with(decision)
+        if not problem:
+            hold.release()
+            return decision, provider
+
+        # Throw the first answer away and ask once more.
+        if hold.spoke and on_reset:
+            on_reset()
+        hold.drop()
+        said = decision.text or "(a tool call with wrong inputs)"
+        again = [*messages, {"role": "assistant", "content": said},
+                 {"role": "user", "content": problem}]
+        second = router.pick_action(system, again, [*tools, REPLY_IN_WORDS], None, None,
+                                    must_call=True, strict=True)
+        provider = router.last_used
+        words = next((c for c in second.calls if c.name == REPLY_IN_WORDS["name"]), None)
+        if words is not None:
+            second = Decision(text=str(words.args.get("text", "")).strip())
+        if not second.calls and self._problem_with(second):
+            # Still "done" with nothing behind it: be honest about it.
+            # (A call with wrong inputs goes on to the safety gate, which
+            # refuses it and writes the exact reason in the log.)
+            self.core.log.add("no_action", {"said": said[:200]}, "failed",
+                              "the AI said it was done but picked no action", provider)
+            return Decision(text=prompts.phrase(lang, "did_not_work"), failed=True), provider
+        if second.text and not second.calls and on_text:
+            on_text(second.text)
+        return second, provider
+
     def _think(self, text, source, lang, on_text, on_reset) -> Reply:
         core = self.core
         system = prompts.system_prompt(core.settings.name)
-        context = self._context()
         history = core.memory.recent_messages(int(core.settings.get("memory_turns")))
-        messages = history + [{"role": "user", "content": context + text}]
-        disabled = set(core.settings.get("disabled_actions"))
-        tools = [act.tool() for act in REGISTRY.values() if act.name not in disabled]
-
+        messages = history + [{"role": "user", "content": self._context() + text}]
         try:
-            decision = core.router.pick_action(system, messages, tools, on_text, on_reset)
-            provider = core.router.last_used
+            decision, provider = self._decide(system, messages, lang, on_text, on_reset)
             if decision.hard and not decision.calls:
                 # A hard question: let the stronger model write the answer.
                 answer = core.router.answer(system, messages, on_text, on_reset, hard=True)
@@ -216,49 +439,113 @@ class Brain:
         except NoProviderError:
             return self._fixed(prompts.phrase(lang, "no_ai"), on_text)
 
+        if decision.failed:
+            if on_text:
+                on_text(decision.text)
+            return Reply(text=decision.text, provider=provider,
+                         outcomes=[Outcome("no_action", "failed", decision.text)])
+        ask = next((c for c in decision.calls if c.name == ASK_USER["name"]), None)
+        if ask is not None:
+            return self._ask_user(ask.args, lang, provider, on_text)
         if not decision.calls:
             return Reply(text=decision.text, provider=provider)
 
-        outcomes: list[Outcome] = []
-        question: Reply | None = None
-        for call in decision.calls[:MAX_ACTIONS]:
-            outcome = self._do(call, text, source, lang, provider, on_text)
+        calls = decision.calls[:MAX_ACTIONS]
+        heard = source.heard or {}
+        if float(heard.get("confidence", 1.0)) < LOW_CONFIDENCE:
+            # Speech to text was not sure. Ask before doing anything that changes something.
+            reply = self._did_you_mean(calls, text, source, lang, provider, on_text)
+            if reply is not None:
+                return reply
+        return self._run_steps(calls, text, source, lang, provider, on_text, on_reset, [],
+                               decision.text)
+
+    def _ask_user(self, args: dict, lang, provider, on_text) -> Reply:
+        """The AI could not tell which of two things was meant: ask, and listen for the answer."""
+        question = " ".join(str(args.get("question", "")).split())
+        choices = [str(args[key]).strip() for key in ("choice_1", "choice_2") if args.get(key)]
+        if len(choices) == 2:
+            text = prompts.phrase(lang, "which_one", first=choices[0], second=choices[1])
+        else:
+            text = question or prompts.phrase(lang, "say_again")
+        if on_text:
+            on_text(text)
+        return Reply(text=text, provider=provider, expects_answer=True)
+
+    # --- running the picked actions ----------------------------------------------
+
+    def _reroute(self, call: ToolCall) -> ToolCall:
+        """ "Open Gmail" asked as an app: Gmail is a website, so open the site."""
+        from .actions import laptop, web
+
+        if call.name == "open_app" and isinstance(call.args, dict):
+            name = str(call.args.get("app", "")).strip()
+            if name.lower() in web.SITES and laptop.find_app(name) is None:
+                return ToolCall("open_site", {"site": name})
+        return call
+
+    def _did_you_mean(self, calls, text, source, lang, provider, on_text) -> Reply | None:
+        """Low confidence: name what was understood and wait for a yes.
+
+        Looking something up (weather, battery, a search) runs without
+        asking, because a wrong guess there does no harm.
+        """
+        gate = self.core.gate
+        steps, whats = [], []
+        for call in calls:
+            verdict = gate.check(self._reroute(call), source, provider)
+            if verdict.status not in ("allow", "confirm"):
+                return None       # something is refused anyway: the normal path explains it
+            steps.append({"action": verdict.action, "args": verdict.args})
+            whats.append(verdict.what)
+        if all(step["action"].changes_nothing(step["args"]) for step in steps):
+            return None
+        what = prompts.join_steps(lang, whats)
+        self._pending = {
+            "kind": "meant", "steps": steps, "rest": [], "done": [], "what": what,
+            "provider": provider, "device": source.device, "text": text, "lang": lang,
+            "at": time.time(), "asked_again": False,
+        }
+        self.core.log.add("did_you_mean", {"heard": text}, "asked",
+                          "not heard clearly: " + what, provider, source.device)
+        reply = self._fixed(prompts.phrase(lang, "did_you_mean", what=what), on_text,
+                            pending=self.pending())
+        reply.provider = provider
+        reply.outcomes = [Outcome(step["action"].name, "asked", what) for step in steps]
+        return reply
+
+    def _run_steps(self, calls, text, source, lang, provider, on_text, on_reset,
+                   outcomes: list[Outcome], already_said: str) -> Reply:
+        """Run the picked actions in order. Stop and ask at a step that needs a yes."""
+        gate = self.core.gate
+        for index, call in enumerate(calls):
+            call = self._reroute(call)
+            verdict = gate.check(call, source, provider)
+            name = verdict.action.name if verdict.action else str(call.name)
+            if verdict.status == "block":
+                outcome = Outcome(name, "blocked", verdict.reason)
+            elif verdict.status == "fail":
+                outcome = Outcome(name, "failed", verdict.reason)
+            elif verdict.status == "confirm":
+                # Wait for the answer. The steps after this one wait with it.
+                self._pending = {
+                    "kind": "confirm", "steps": [{"action": verdict.action, "args": verdict.args}],
+                    "rest": list(calls[index + 1:]), "done": list(outcomes),
+                    "what": verdict.what, "provider": provider, "device": source.device,
+                    "text": text, "lang": lang, "at": time.time(), "asked_again": False,
+                }
+                asked = Outcome(name, "asked", verdict.what)
+                self._publish(asked)
+                question = prompts.phrase(lang, "confirm", what=verdict.what)
+                if on_text:
+                    on_text(question)
+                return Reply(text=question, provider=provider, outcomes=[*outcomes, asked],
+                             pending=self.pending())
+            else:
+                outcome = gate.run(verdict.action, verdict.args, source, provider, on_text)
             outcomes.append(outcome)
             self._publish(outcome)
-            if outcome.status == "asked" and question is None:
-                question = Reply(text=prompts.phrase(lang, "confirm", what=outcome.message),
-                                 provider=provider, pending=self.pending())
-
-        if question is not None:
-            # A confirmation is waiting. Ask it and stop here.
-            if on_text:
-                on_text(question.text)
-            question.outcomes = outcomes
-            return question
-        return self._reply_for(text, decision.text, outcomes, provider, on_text, on_reset)
-
-    def _do(self, call: ToolCall, text, source, lang, provider, on_text) -> Outcome:
-        """Send one requested action through the gate and run it if allowed."""
-        gate = self.core.gate
-        verdict = gate.check(call, source, provider)
-        name = verdict.action.name if verdict.action else str(call.name)
-        if verdict.status == "block":
-            return Outcome(name, "blocked", verdict.reason)
-        if verdict.status == "fail":
-            return Outcome(name, "failed", verdict.reason)
-        if verdict.status == "confirm":
-            if self._pending is not None:
-                self.core.log.add(name, verdict.args or {}, "denied",
-                                  "another question was already waiting", provider,
-                                  source.device)
-                return Outcome(name, "blocked", prompts.phrase("en", "one_at_a_time"))
-            self._pending = {
-                "action": verdict.action, "args": verdict.args, "what": verdict.what,
-                "provider": provider, "device": source.device, "text": text,
-                "lang": lang, "at": time.time(), "asked_again": False,
-            }
-            return Outcome(name, "asked", verdict.what)
-        return gate.run(verdict.action, verdict.args, source, provider, on_text)
+        return self._reply_for(text, already_said, outcomes, provider, on_text, on_reset)
 
     def _reply_for(self, user_text, already_said, outcomes, provider, on_text, on_reset) -> Reply:
         """Step 5: turn the results into a spoken reply. No tools are offered."""

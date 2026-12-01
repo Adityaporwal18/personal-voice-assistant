@@ -35,21 +35,21 @@ def _look(ctx, mode: str, question: str | None) -> ActionResult:
 @action("camera_describe", "Camera",
         "Look through the camera and describe what is there. Use for questions such as "
         "'what do you see?' or 'yeh kya hai?' about something in front of the camera.",
-        params=QUESTION, describe=lambda a: "look through the camera", external=True)
+        params=QUESTION, describe=lambda a: "look through the camera", external=True, readonly=True)
 def camera_describe(ctx, question: str | None = None) -> ActionResult:
     return _look(ctx, "describe", question)
 
 
 @action("camera_read_text", "Camera",
         "Read text that is held up to the camera, such as a page, a label or a sign.",
-        params=QUESTION, describe=lambda a: "read text through the camera", external=True)
+        params=QUESTION, describe=lambda a: "read text through the camera", external=True, readonly=True)
 def camera_read_text(ctx, question: str | None = None) -> ActionResult:
     return _look(ctx, "read", question)
 
 
 @action("camera_identify", "Camera",
         "Identify one object that is held up to the camera.",
-        params=QUESTION, describe=lambda a: "identify an object with the camera", external=True)
+        params=QUESTION, describe=lambda a: "identify an object with the camera", external=True, readonly=True)
 def camera_identify(ctx, question: str | None = None) -> ActionResult:
     return _look(ctx, "identify", question)
 
@@ -57,7 +57,7 @@ def camera_identify(ctx, question: str | None = None) -> ActionResult:
 @action("screen_explain", "Screen",
         "Take a picture of the laptop screen and explain what is on it, such as an error "
         "message or a page. Use for 'what does this error say?' or 'yeh error kya bol raha hai?'.",
-        params=QUESTION, describe=lambda a: "look at the laptop screen", external=True)
+        params=QUESTION, describe=lambda a: "look at the laptop screen", external=True, readonly=True)
 def screen_explain(ctx, question: str | None = None) -> ActionResult:
     from .. import vision
     from ..vision.screen import capture_screen

@@ -70,7 +70,7 @@ def search_web(query: str) -> list[dict]:
                 "open_in_browser": {"type": "boolean"}},
         required=["query"],
         describe=lambda a: f"search the web for {a['query']}",
-        external=True)
+        external=True, readonly=lambda a: not a.get("open_in_browser"))
 def web_search(ctx, query: str, open_in_browser: bool = False) -> ActionResult:
     page = "https://www.google.com/search?q=" + quote_plus(query)
     if open_in_browser:
@@ -134,7 +134,7 @@ WEATHER_CODES = {
         "the user's home city.",
         params={"city": {"type": "string", "maxLength": 60}},
         describe=lambda a: f"check the weather in {a.get('city') or 'your city'}",
-        external=True)
+        external=True, readonly=True)
 def weather(ctx, city: str | None = None) -> ActionResult:
     city = city or str(ctx.core.settings.get("home_city"))
     if not city:
@@ -176,7 +176,7 @@ def weather(ctx, city: str | None = None) -> ActionResult:
         "Get the latest news headlines. Give 'topic' for news about one subject.",
         params={"topic": {"type": "string", "maxLength": 80}},
         describe=lambda a: f"get news headlines{' about ' + a['topic'] if a.get('topic') else ''}",
-        external=True)
+        external=True, readonly=True)
 def news_headlines(ctx, topic: str | None = None) -> ActionResult:
     region = {"hl": "en-IN", "gl": "IN", "ceid": "IN:en"}
     if topic:

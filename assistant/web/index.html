@@ -50,6 +50,7 @@
       </div>
       <div class="transcript" id="transcript" aria-live="polite">
         <p class="heard" id="t-heard"></p>
+        <p class="understood" id="t-understood" hidden></p>
         <p class="reply" id="t-reply"></p>
         <div class="chips" id="t-actions"></div>
         <div class="confirm" id="t-confirm" hidden>
@@ -260,6 +261,10 @@
             <button class="btn" id="save-contacts">Save</button></span>
           </label>
           <p class="hint">These words, the assistant's name, your app names and names from things you asked it to remember are given to the speech model as a hint with every command. They are also used to repair misheard names.</p>
+          <div id="corrections-box" hidden>
+            <p class="hint">Corrections you taught by saying "no, I meant ...":</p>
+            <ul class="device-list" id="corrections-list"></ul>
+          </div>
         </article>
 
         <article class="card">
@@ -331,6 +336,12 @@
           </span>
           <p class="hint" id="mode-hint"></p>
           <ul class="provider-list" id="provider-list"></ul>
+          <label class="field">Strict tool calls at the AI service
+            <span class="segmented" data-setting="strict_tools">
+              <button data-value="retry" class="laptop-only">On a retry (faster)</button><button data-value="always" class="laptop-only">Always</button>
+            </span>
+          </label>
+          <p class="hint">Every action the AI picks is checked against its schema by this app before it runs. "Always" also makes the AI service itself hold each call to the schema, which adds about one second per command with Claude.</p>
         </article>
 
         <article class="card wide">

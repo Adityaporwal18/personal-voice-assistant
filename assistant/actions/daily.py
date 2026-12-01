@@ -117,7 +117,7 @@ def _now() -> float:
 
 @action("list_scheduled", GROUP,
         "List the reminders, alarms and timers that are still waiting.",
-        describe=lambda a: "list your reminders, alarms and timers")
+        describe=lambda a: "list your reminders, alarms and timers", readonly=True)
 def list_scheduled(ctx) -> ActionResult:
     items = ctx.core.scheduler.pending()
     if not items:
@@ -204,7 +204,8 @@ def _describe_todo(args: dict) -> str:
         required=["op"],
         describe=_describe_todo,
         prepare=_prepare_todo,
-        confirm=lambda a: a.get("op") in ("remove", "clear"))
+        confirm=lambda a: a.get("op") in ("remove", "clear"),
+        readonly=lambda a: a.get("op") == "list")
 def todo(ctx, op: str, item: str | None = None) -> ActionResult:
     db = ctx.core.db
     if op == "add":

@@ -10,7 +10,11 @@ import base64
 from pathlib import Path
 
 from ..config import env
-from .base import Decision, OnText, Provider, ProviderError, ToolCall
+from .base import Decision, OnText, Provider, ProviderError, ToolCall, strict_schema
+
+# Limits of strict tool use in the Claude API.
+MAX_STRICT_TOOLS = 20
+MAX_OPTIONAL_INPUTS = 24
 
 # An extra tool only Claude gets. The fast model calls it to hand a hard
 # question to the smart model. It is handled here and is not a laptop action.
@@ -104,18 +108,11 @@ class ClaudeProvider(Provider):
         # A reply can start with "thinking" blocks, so read blocks by type.
         return "".join(b.text for b in final.content if b.type == "text").strip()
 
-    def pick_action(self, system, messages, tools, on_text=None) -> Decision:
-        tool_params = [
-            {
-                "name": t["name"],
-                "description": t["description"],
-                "input_schema": t["parameters"],
-                # Tool input streams as it is written. The safety gate checks
-                # every input against the action's schema before running it.
-                "eager_input_streaming": True,
-            }
-            for t in tools
-        ]
+    def pick_action(self, system, messages, tools, on_text=None, must_call=False,
+                    strict=False) -> Decision:
+        # (A forced tool call is not used with Claude: it cannot be combined
+        # with the model's thinking. The retry instruction is enough.)
+        tool_params = self.tool_params(tools, strict or must_call)
         tool_params.append({**THINK_HARDER, "eager_input_streaming": True})
 
         final = self._stream(
@@ -141,6 +138,38 @@ class ClaudeProvider(Provider):
                 args = block.input if isinstance(block.input, dict) else {}
                 decision.calls.append(ToolCall(block.name, args))
         return decision
+
+    @staticmethod
+    def tool_params(tools: list[dict], strict: bool = False) -> list[dict]:
+        """The tool list in Claude's form.
+
+        strict: Claude's own sampling is held to the JSON schema, so a tool
+        call cannot have a wrong type or an unknown field. The API allows 20
+        strict tools and 24 optional inputs per request, so the tools that
+        take inputs go first. Tools with no inputs have nothing to get wrong.
+
+        Strict mode was measured to add about one second to every command on
+        this laptop's connection (median 1.9 s against 0.76 s). So by default
+        it is used for the retry only. Either way, the safety gate checks
+        every call against the same schema before it runs.
+        """
+        params, strict_count, optional_count = [], 0, 0
+        for tool in tools:
+            schema = tool["parameters"]
+            properties = schema.get("properties", {})
+            optional = len(properties) - len(schema.get("required", []))
+            entry = {"name": tool["name"], "description": tool["description"]}
+            if (strict and properties and strict_count < MAX_STRICT_TOOLS
+                    and optional_count + optional <= MAX_OPTIONAL_INPUTS):
+                strict_count += 1
+                optional_count += optional
+                entry.update(strict=True, input_schema=strict_schema(schema))
+            else:
+                # Not strict: the input streams as it is written and is checked
+                # by the safety gate.
+                entry.update(input_schema=schema, eager_input_streaming=True)
+            params.append(entry)
+        return params
 
     def answer(self, system, messages, on_text=None, hard=False) -> str:
         if hard:

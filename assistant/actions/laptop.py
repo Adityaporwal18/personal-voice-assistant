@@ -13,6 +13,7 @@ from __future__ import annotations
 import ctypes
 import difflib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -89,21 +90,51 @@ def installed_apps() -> dict[str, str]:
     return apps
 
 
-def find_app(name: str) -> str | None:
-    """Match a spoken app name to an installed app. None if nothing fits."""
+def match_apps(name: str) -> list[str]:
+    """Installed apps that fit a spoken name, the most likely first.
+
+    More than one result means the name was misheard or misspelled and two
+    apps are about equally close ("Did you mean Notes or Notion?").
+    """
+    from .. import language
+
     apps = installed_apps()
-    key = name.lower().strip().removesuffix(".app").strip()
+    key = language.romanize(name).lower().strip().removesuffix(".app").strip()
+    if not key:
+        return []
     if key in apps:
-        return apps[key]
+        return [apps[key]]
     alias = APP_ALIASES.get(key, "").lower()
     if alias in apps:
-        return apps[alias]
+        return [apps[alias]]
     # "chrome" matches "google chrome"; the shortest match wins.
-    partial = sorted((n for n in apps if key and (n.startswith(key) or f" {key}" in n)), key=len)
+    partial = sorted((n for n in apps if n.startswith(key) or f" {key}" in n), key=len)
     if partial:
-        return apps[partial[0]]
-    close = difflib.get_close_matches(key, list(apps), n=1, cutoff=0.8)
-    return apps[close[0]] if close else None
+        return [apps[partial[0]]]
+
+    # Misheard or misspelled: compare the spelling and the sound with every
+    # app name and with every word of it ("crome", "krom", "क्रोम" -> Google Chrome).
+    sound = language.sound_key(key)
+    scored: list[tuple[float, str]] = []
+    for lower, real in apps.items():
+        pieces = [lower, *[p for p in lower.split() if len(p) >= 4]]
+        spelling = max(difflib.SequenceMatcher(None, key, piece).ratio() for piece in pieces)
+        sounding = max(difflib.SequenceMatcher(None, sound, language.sound_key(piece)).ratio()
+                       for piece in pieces)
+        score = max(spelling, sounding - 0.04)
+        if score >= 0.78:
+            scored.append((score, real))
+    scored.sort(key=lambda item: (-item[0], len(item[1])))
+    if not scored:
+        return []
+    best = scored[0][0]
+    return [real for score, real in scored if best - score <= 0.03][:3]
+
+
+def find_app(name: str) -> str | None:
+    """Match a spoken app name to an installed app. None if nothing fits."""
+    matches = match_apps(name)
+    return matches[0] if matches else None
 
 
 def open_app(real_name: str) -> None:
@@ -231,6 +262,48 @@ def find_files(query: str, limit: int = 8) -> list[Path]:
             keep.append(path)
     keep.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     return keep[:limit]
+
+
+def fuzzy_files(query: str, limit: int = 8) -> list[Path]:
+    """Files whose name is close to the query, for a misheard or misspelled name.
+
+    Looks at the names in Desktop, Documents and Downloads (two folders
+    deep). "rezume" finds "Resume 2026.pdf".
+    """
+    from .. import language
+
+    wanted = language.romanize(query).lower().strip()
+    if len(wanted) < 3:
+        return []
+    wanted_sound = language.sound_key(wanted)
+    home = Path.home()
+    scored: list[tuple[float, float, Path]] = []
+    seen = 0
+    for folder in ("Desktop", "Documents", "Downloads"):
+        base = home / folder
+        if not base.is_dir():
+            continue
+        for root, dirs, files in os.walk(base):
+            depth = len(Path(root).relative_to(base).parts)
+            dirs[:] = [d for d in dirs if not d.startswith(".")] if depth < 2 else []
+            for file_name in files:
+                seen += 1
+                if file_name.startswith(".") or seen > 6000:
+                    continue
+                stem = Path(file_name).stem.lower()
+                pieces = [stem, *[p for p in re.split(r"[\s_\-.()]+", stem) if len(p) >= 3]]
+                score = max(max(difflib.SequenceMatcher(None, wanted, piece).ratio(),
+                                difflib.SequenceMatcher(None, wanted_sound,
+                                                        language.sound_key(piece)).ratio() - 0.04)
+                            for piece in pieces)
+                if score >= 0.72:
+                    path = Path(root) / file_name
+                    try:
+                        scored.append((score, path.stat().st_mtime, path))
+                    except OSError:
+                        continue
+    scored.sort(key=lambda item: (-round(item[0], 2), -item[1]))
+    return [path for _score, _time, path in scored[:limit]]
 
 
 def open_path(path: Path) -> None:
