@@ -212,7 +212,12 @@ class VoiceLoop:
             if not self._mic_closed:
                 self._mic_closed = True
                 if closer:
+                    before = getattr(self.mic, "stuck", 0)
                     closer()
+                    if getattr(self.mic, "stuck", 0) > before:
+                        self._note("microphone", "failed", "macOS did not close the microphone "
+                                   "in time. It is not listened to, but its light may stay on "
+                                   "until the assistant is restarted.")
             return True
         if self._mic_closed:
             self._mic_closed = False

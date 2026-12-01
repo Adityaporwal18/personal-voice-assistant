@@ -73,6 +73,130 @@ def test_a_stop_that_takes_too_long_is_cut_short():
     assert time.time() - started < 1.0
 
 
+def test_a_stuck_step_cannot_keep_the_app_alive_and_later_steps_are_skipped():
+    """Closing the microphone once hung inside macOS and the app ran on for good."""
+    exits = Exits()
+    shutdown = Shutdown(hard_exit=exits)
+    shutdown.DEADLINE = 0.2
+    forever = threading.Event()
+    done = []
+    started = time.time()
+    shutdown.run([("microphone", forever.wait), ("servers", lambda: done.append("servers"))])
+    assert time.time() - started < 1.0 and exits.codes == [0]
+    forever.set()
+
+
+def test_stopping_works_when_the_terminal_window_is_gone(monkeypatch):
+    """After the window is closed, printing raises an error. That must not stop the stop."""
+    import builtins
+
+    def broken_print(*args, **kwargs):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(builtins, "print", broken_print)
+    exits = Exits()
+    shutdown = Shutdown(hard_exit=exits)
+    shutdown.DEADLINE = 0.15
+
+    def broken_step():
+        raise RuntimeError("no device")
+
+    done = []
+    shutdown.run([("voice", broken_step), ("servers", lambda: done.append("servers"))])
+    assert done == ["servers"] and exits.codes == []
+    shutdown.run([("stuck", lambda: time.sleep(0.6))])       # the time limit still works
+    assert exits.codes == [0]
+
+
+def test_closing_the_window_sends_what_the_app_prints_to_nowhere(monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "stdout", sys.stdout)
+    monkeypatch.setattr(sys, "stderr", sys.stderr)
+    shutdown = Shutdown(hard_exit=Exits())
+    shutdown.on_signal(signal.SIGHUP)
+    assert shutdown.requested.is_set()
+    assert sys.stdout.name == os.devnull and sys.stderr.name == os.devnull
+    print("this goes nowhere and raises nothing")
+
+
+class HangingStream:
+    """A sound stream whose close never returns, like the one that hung inside macOS."""
+
+    active = False
+
+    def __init__(self):
+        self.release = threading.Event()
+
+    def abort(self):
+        self.release.wait(5)
+
+    def close(self):
+        pass
+
+
+def test_a_sound_device_that_hangs_on_close_does_not_hold_up_the_caller():
+    from assistant.audio.io import Mic, Player, close_safely
+
+    stream = HangingStream()
+    started = time.time()
+    assert close_safely(stream, wait=0.2) is False
+    assert time.time() - started < 1.0
+    stream.release.set()
+
+    class Fine:
+        active = False
+        closed = False
+        def abort(self): pass
+        def close(self): Fine.closed = True
+
+    assert close_safely(Fine()) is True and Fine.closed
+
+    mic = Mic()
+    mic._stream = Fine()
+    mic.close_stream()
+    assert mic._stream is None and mic.stuck == 0 and mic._closing is False
+    player = Player()
+    player._stream = Fine()
+    player._close()
+    assert player._stream is None and player.stuck == 0
+
+
+def test_the_microphone_stream_is_asked_to_stop_itself_first():
+    """The stream stops from its own audio thread, which cannot deadlock with a stopper."""
+    from assistant.audio.io import Mic
+
+    seen = {}
+
+    class Stream:
+        closed = False
+
+        @property
+        def active(self):
+            seen["closing_flag_while_waiting"] = mic._closing
+            return False
+
+        def abort(self): pass
+        def close(self): Stream.closed = True
+
+    mic = Mic()
+    mic._stream = Stream()
+    mic.close_stream()
+    assert seen["closing_flag_while_waiting"] is True and Stream.closed
+
+
+def test_closing_the_window_twice_signalled_is_still_a_clean_stop():
+    """The hang-up signal arrives twice when a Terminal window is closed."""
+    exits = Exits()
+    shutdown = Shutdown(hard_exit=exits)
+    shutdown.on_signal(signal.SIGHUP)
+    shutdown.on_signal(signal.SIGHUP)
+    shutdown.on_signal(signal.SIGTERM)
+    assert shutdown.requested.is_set() and exits.codes == []      # no "leave now"
+    shutdown.on_signal(signal.SIGINT)                             # a real Control+C after that
+    assert exits.codes == [130]
+
+
 def test_a_quick_stop_is_not_cut_short():
     exits = Exits()
     shutdown = Shutdown(hard_exit=exits)
@@ -125,6 +249,37 @@ def test_stopping_releases_microphone_speakers_and_camera(data_dir):
     runtime.stop()
     assert log == ["voice cut off", "loop stopped", "speakers closed", "camera closed",
                    "offline server stopped"]
+
+
+def test_a_stop_during_loading_starts_nothing_more(data_dir):
+    """Stopped while the models were still loading: the loader must not go on and
+    start the offline AI server (or the microphone) after the stop."""
+    core, providers = make_core(data_dir)
+    runtime = Runtime(core)
+    log = []
+    providers["ollama"].start_server = lambda: log.append("offline server started")
+    providers["ollama"].stop_server = lambda: log.append("offline server stopped")
+    runtime.stop()                                   # the stop comes first
+    log.clear()
+    runtime._load(voice=True)                        # the loader is still on its way
+    assert log == [] and runtime.loop is None and runtime.speaker is None
+    assert runtime.status()["warm"] is False
+
+
+def test_an_offline_server_that_was_starting_during_the_stop_is_stopped(data_dir):
+    core, providers = make_core(data_dir)
+    runtime = Runtime(core)
+    log = []
+
+    def start_slowly():
+        log.append("started")
+        runtime.stopping = True                      # the stop arrives while it starts
+
+    providers["ollama"].start_server = start_slowly
+    providers["ollama"].stop_server = lambda: log.append("stopped")
+    runtime._try = lambda part, work: work() if part == "offline_brain" else None
+    runtime._load(voice=False)
+    assert log == ["started", "stopped"]
 
 
 def test_the_loop_closes_the_microphone_when_it_stops(data_dir):

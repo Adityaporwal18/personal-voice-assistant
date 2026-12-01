@@ -253,7 +253,8 @@ The tests never touch your real files, apps or keys. `live_check.py` does call t
 | It wakes up by itself | Lower the wake sensitivity, or pick a longer name. Settings shows how often this happened |
 | It stops talking by itself | It heard something it took for you. Lower the speaker volume a little, or switch off "Stop talking when I start to speak" |
 | A recording does not end while a video is playing | Speak a little closer to the laptop: voices much quieter than yours are ignored |
-| Control+C does not stop it | One press stops it within 3 seconds. A second press stops it at once. There is also a Quit button in Settings |
+| Control+C does not stop it | One press stops it within 3 seconds. A second press stops it at once. There is also a Quit button in Settings, and closing the Terminal window stops it too |
+| The page is still open after I stopped it | The page is a browser tab, so the assistant cannot close it. It shows "Not running" a few seconds after the assistant stops, and connects again by itself when you start it. Close the tab if you do not need it |
 | Gemini says "high demand" | The app switches to a second Gemini model by itself for ten minutes. You can set both in `.env` (`GEMINI_MODEL`, `GEMINI_BACKUP_MODEL`) |
 | Hinglish is misheard | Set "Language you speak" to Hindi / Hinglish in Settings. Add names and apps it gets wrong under "Words it should know". The transcript on the Home screen shows what it heard |
 | Your own voice is refused | Lower "Strictness" on the Security screen, or record the samples again in the room you normally use |

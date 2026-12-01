@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import signal
 import socket
+import sys
 import threading
 import time
 import webbrowser
@@ -85,12 +86,38 @@ class PhoneDoor:
             self._on_change(addresses)
 
 
-class Shutdown:
-    """Stops the app when Control+C is pressed.
+def say(text: str) -> None:
+    """Print a line, even when the Terminal window is already gone.
 
-    First Control+C: stop the microphone, the wake listener, the voice and
-    the servers, then leave. If that takes more than three seconds, leave
-    anyway. Second Control+C: leave at once.
+    After the window is closed, printing fails with an error. That error once
+    killed the safety timer below, and the app then ran on with no window.
+    """
+    try:
+        print(text, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def _stop_printing() -> None:
+    """The Terminal window was closed: send everything the app prints to nowhere."""
+    try:
+        nowhere = open(os.devnull, "w")
+        sys.stdout = sys.stderr = nowhere
+    except OSError:
+        pass
+
+
+class Shutdown:
+    """Stops the app when Control+C is pressed, or its Terminal window is closed.
+
+    First Control+C (or closing the window): stop the microphone, the wake
+    listener, the voice and the servers, then leave. If that takes more than
+    three seconds, leave anyway. Second Control+C: leave at once.
+
+    The clean-up runs in a helper thread and the main thread only waits for
+    it, with a time limit. So nothing in the clean-up can keep the app alive:
+    not a stuck sound device (closing the microphone can hang inside macOS)
+    and not a closed Terminal window.
 
     The web server's own Control+C handling is not used. It waits for every
     open request to finish, and a request stays open for as long as the
@@ -103,7 +130,6 @@ class Shutdown:
         self.requested = threading.Event()
         self._hard_exit = hard_exit
         self._stopping = False
-        self._finished = threading.Event()
 
     def install(self) -> None:
         """Listen for Control+C (and for the system asking the app to end)."""
@@ -111,29 +137,37 @@ class Shutdown:
         signal.signal(signal.SIGTERM, self.on_signal)
         if hasattr(signal, "SIGHUP"):
             # Closing the Terminal window (after a double-click start) stops
-            # the app cleanly too, instead of leaving its helpers running.
+            # the app too, instead of leaving it running with no window.
             signal.signal(signal.SIGHUP, self.on_signal)
 
     def on_signal(self, signum=None, frame=None) -> None:
-        if self._stopping or self.requested.is_set():
-            self._hard_exit(130)          # the second Control+C: leave now
-            return
+        if signum is not None and signum == getattr(signal, "SIGHUP", None):
+            _stop_printing()
+        again = self._stopping or self.requested.is_set()
         self.requested.set()
+        # Only a second Control+C means "leave now". Closing a Terminal window
+        # sends its hang-up signal twice (once from the system, once from the
+        # shell). Taking the second one as "leave now" skipped the clean stop
+        # and left the offline AI server running.
+        if again and signum in (None, signal.SIGINT):
+            self._hard_exit(130)
 
     def run(self, steps: list) -> None:
-        """Run the clean-up steps. A watchdog ends the app if they take too long."""
+        """Run the clean-up steps, but never wait longer than the deadline for them."""
         self._stopping = True
-        threading.Thread(target=self._watchdog, daemon=True, name="shutdown-watchdog").start()
-        for label, step in steps:
-            try:
-                step()
-            except Exception as exc:      # one stuck part must not block the others
-                print(f"  ({label} did not stop cleanly: {exc})", flush=True)
-        self._finished.set()
 
-    def _watchdog(self) -> None:
-        if not self._finished.wait(self.DEADLINE):
-            print("  Stopping took too long. Leaving now.", flush=True)
+        def work() -> None:
+            for label, step in steps:
+                try:
+                    step()
+                except Exception as exc:      # one broken part must not block the others
+                    say(f"  ({label} did not stop cleanly: {exc})")
+
+        worker = threading.Thread(target=work, daemon=True, name="shutdown")
+        worker.start()
+        worker.join(self.DEADLINE)
+        if worker.is_alive():
+            say("  Stopping took too long. Leaving now.")
             self._hard_exit(0)
 
 
@@ -185,7 +219,11 @@ def serve(voice: bool = True, open_browser: bool = True) -> int:
                   flush=True)
             break
 
-    print("\n  Stopping.", flush=True)
+    say("\n  Stopping.")
+    # Tell the open pages, so they show "Not running" at once instead of
+    # looking as if the assistant was still there.
+    core.events.publish("quit")
+    time.sleep(0.15)
 
     def stop_servers() -> None:
         # Do not wait for open requests: a reply that is being spoken is one.
@@ -199,5 +237,5 @@ def serve(voice: bool = True, open_browser: bool = True) -> int:
         ("reminders and database", core.close),
         ("local server", lambda: server_thread.join(timeout=1.0)),
     ])
-    print("  Stopped.", flush=True)
+    say("  Stopped.")
     return 0

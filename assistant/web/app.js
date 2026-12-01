@@ -132,13 +132,25 @@ function connect() {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   socket = new WebSocket(`${scheme}://${location.host}/ws`);
   socket.binaryType = "arraybuffer";
-  socket.onopen = () => socket.send(JSON.stringify({ token: store.token }));
+  socket.onopen = () => {
+    socket.send(JSON.stringify({ token: store.token }));
+    missedConnections = 0;
+    if (store.stopped) backOnline();
+  };
   socket.onmessage = (message) => {
     if (typeof message.data === "string") onEvent(JSON.parse(message.data));
     else queueSound(message.data);
   };
-  socket.onclose = () => { if (!store.stopped) setTimeout(connect, 1500); };
+  socket.onclose = () => {
+    // The assistant was stopped (Quit, Control+C, or its Terminal window was
+    // closed). Say so, and keep trying: when it is started again, this page
+    // connects by itself.
+    missedConnections += 1;
+    if (missedConnections >= 2 && !store.stopped) showStopped();
+    setTimeout(connect, store.stopped ? 3000 : 1500);
+  };
 }
+let missedConnections = 0;
 setInterval(() => { if (socket?.readyState === 1) socket.send("ping"); }, 25000);
 
 const mine = (event) => event.device === store.me.id;
@@ -321,7 +333,8 @@ function updateOrb() {
   const name = store.info?.name || "Assistant";
   const parts = store.info?.parts || {};
   const wakeWorks = store.me.local && parts.wake && parts.microphone && !parts.microphone_silent;
-  const idleLine = store.info?.mic_muted && store.me.local ? "Microphone muted"
+  const idleLine = store.stopped ? "Not running"
+    : store.info?.mic_muted && store.me.local ? "Microphone muted"
     : wakeWorks ? `Say "Hey ${name}"` : "Tap the orb to talk";
   $("state-line").textContent = {
     idle: store.info?.parts?.loading ? "Loading the voice models" : idleLine,
@@ -1478,10 +1491,21 @@ $("routine-list").addEventListener("click", async (event) => {
 function showStopped() {
   store.stopped = true;
   store.serverState = "idle";
+  stopSound();
   orb.setState("idle");
-  $("state-line").textContent = "Stopped";
+  $("state-line").textContent = "Not running";
+  $("stop-button").hidden = true;
+  setDot("p-mic", false, "Not running");
+  setDot("p-wake", false, "Not running");
   showScreen("home");
-  notice("The assistant has stopped. To start it again, run \"python -m assistant\" in the terminal and reload this page.");
+  notice("The assistant is not running. To start it, double-click \"Start Assistant\" in the project folder (or run \"python -m assistant\"). This page connects again by itself.");
+}
+
+// The assistant was started again: load everything fresh.
+async function backOnline() {
+  store.stopped = false;
+  notice("");
+  try { await loadState(); refreshSystem(); } catch { /* it will be tried again on the next connect */ }
 }
 
 // The Quit button asks once more by changing its own label, so one stray click does nothing.

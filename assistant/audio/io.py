@@ -17,6 +17,28 @@ SAMPLE_RATE = 16000
 FRAME = 1280            # samples per microphone frame (80 ms)
 
 
+def close_safely(stream, wait: float = 2.0) -> bool:
+    """Close a sound stream without ever holding up the caller for long.
+
+    Stopping a stream can hang inside macOS: the thread that stops it and the
+    system's own audio thread each wait for a lock the other one holds (seen
+    on this laptop, where it kept the whole app alive after its window was
+    closed). So the closing is done in a helper thread, and if that has not
+    finished in time it is left behind. Returns False when that happened.
+    """
+    def work() -> None:
+        try:
+            stream.abort()
+            stream.close()
+        except Exception:
+            pass
+
+    helper = threading.Thread(target=work, daemon=True, name="audio-close")
+    helper.start()
+    helper.join(wait)
+    return not helper.is_alive()
+
+
 class Mic:
     """Reads the laptop microphone as small frames of 16-bit samples.
 
@@ -37,11 +59,17 @@ class Mic:
         self._running = False
         self.last_frame_at = 0.0         # when the last frame arrived (to notice a dead microphone)
         self.restarts = 0
+        self._closing = False            # ask the audio thread to stop the stream itself
+        self.stuck = 0                   # how many times closing the microphone hung
 
     def start(self) -> None:
         import sounddevice as sd
 
         def on_audio(indata, frames, time_info, status) -> None:
+            if self._closing:
+                # Stopping from inside the audio thread is the safe way: no
+                # other thread has to wait for it (see close_safely above).
+                raise sd.CallbackStop
             try:
                 self._raw.put_nowait(indata[:, 0].copy())
             except queue.Full:
@@ -106,12 +134,20 @@ class Mic:
     def close_stream(self) -> None:
         """Close the microphone itself (its light in the menu bar goes off)."""
         stream, self._stream = self._stream, None
-        if stream is not None:
-            try:
-                stream.abort()
-                stream.close()
-            except Exception:
-                pass
+        if stream is None:
+            return
+        # First let the stream stop itself from its own audio thread ...
+        self._closing = True
+        deadline = time.time() + 0.4
+        try:
+            while stream.active and time.time() < deadline:
+                time.sleep(0.02)
+        except Exception:
+            pass
+        # ... then close it, with a time limit.
+        if not close_safely(stream):
+            self.stuck += 1
+        self._closing = False
 
     def restart(self) -> None:
         """Open the microphone again after it stopped (unplugged, or the system took it)."""
@@ -135,7 +171,7 @@ class Player:
 
     RATE = 24000             # the voice model's sample rate
     PIECE = RATE // 100      # 10 ms
-    CLOSE_AFTER = 4.0        # seconds of silence before the speakers are released
+    CLOSE_AFTER = 30.0       # seconds of silence before the speakers are released
 
     def __init__(self, frontend=None):
         self.frontend = frontend
@@ -145,6 +181,7 @@ class Player:
         self._idle_since = 0.0
         self._closer: threading.Thread | None = None
         self.playing = False
+        self.stuck = 0                       # how many times closing the speakers hung
 
     def _open(self):
         import sounddevice as sd
@@ -171,12 +208,8 @@ class Player:
 
     def _close(self) -> None:
         stream, self._stream = self._stream, None
-        if stream is not None:
-            try:
-                stream.abort()
-                stream.close()
-            except Exception:
-                pass
+        if stream is not None and not close_safely(stream):
+            self.stuck += 1
 
     def play(self, samples: np.ndarray, rate: int) -> bool:
         """Play and wait until done. Returns False if it was stopped early."""

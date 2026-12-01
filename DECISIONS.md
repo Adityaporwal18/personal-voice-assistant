@@ -187,3 +187,14 @@ One line for each choice the plan left open. The plan is `full-project.md`; sect
 - B2 (checked at the end). Groq's full `whisper-large-v3` and `whisper-large-v3-turbo` were compared on five test sentences: the same speed here (0.3 to 0.5 s), and the full model wrote Hindi better ("7 बजी" where turbo wrote "साथ बजी"). `GROQ_STT_MODEL` in `.env` and `.env.example` now names the full model.
 - The Activity screen files each command under the moment it arrived, not the moment it was answered, so the actions it led to are shown with it.
 - The offline model reads its instructions once at start when it is the one that will answer (about 25 s on this laptop). Before this, the first offline command took 29 s.
+
+## After the run: starting and stopping by double-click
+
+- `Start Assistant.command` in the project folder starts the assistant on a double-click (macOS opens `.command` files in Terminal). If the assistant is already running, it only opens the app.
+- Closing the Terminal window stops the assistant. The first try at this failed on your laptop: the app stayed alive with the microphone on. Three causes were found and fixed.
+  - Closing the microphone hung inside macOS. The thread that stops the sound stream and the system's own audio thread each waited for a lock the other one held (seen in a sample of the stuck process). Sound streams are now closed by a helper thread with a time limit, and the microphone stream is first asked to stop itself from its own audio thread.
+  - The 3 second safety timer died. It printed a line first, and printing fails once the Terminal window is gone. The clean-up now runs in a helper thread while the main thread waits at most 3 seconds and then leaves, and nothing in that path prints without a guard.
+  - Closing a window sends its hang-up signal twice. The second one was taken as "leave now", which skipped the clean stop. Now only a second Control+C means that.
+- A stop that comes while the models are still loading now also stops the loader. Before, the loader went on and started the offline AI server after the stop, and that server was left running.
+- The page in the browser cannot be closed by the app. When the assistant stops, the page now shows "Not running" within a few seconds, and it connects again by itself when the assistant is started.
+- The speakers are now released after 30 seconds of silence (before: 4), because every closing of a sound stream carries the small risk of the hang described above.

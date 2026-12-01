@@ -29,6 +29,7 @@ class Runtime:
         self.problems: dict[str, str] = {}
         self.loaded = threading.Event()
         self.hotkey = None         # the helper for the system-wide mute hotkey
+        self.stopping = False      # the app is shutting down: start nothing new
         self.warm = False          # True once every model has run once
         self.offline_warm = False  # True once the offline AI model has read its instructions
         self.warm_seconds = 0.0
@@ -37,6 +38,11 @@ class Runtime:
         threading.Thread(target=self._load, args=(voice,), daemon=True, name="runtime").start()
 
     def _try(self, part: str, work) -> None:
+        if self.stopping:
+            # The app was stopped while it was still loading. Without this
+            # check, the loader went on and started the offline AI server
+            # after the stop, and that server was left running.
+            return
         try:
             work()
             self.problems.pop(part, None)
@@ -114,6 +120,8 @@ class Runtime:
             ollama = core.router.providers.get("ollama")
             if ollama is not None and hasattr(ollama, "start_server"):
                 ollama.start_server()
+                if self.stopping:
+                    ollama.stop_server()      # the stop came while it was starting
 
         self._try("voice", load_voice)
         self._try("speech", load_speech)
@@ -137,12 +145,16 @@ class Runtime:
                                       mic=Mic(self.frontend), player=self.player,
                                       responder=self.responder, vad=self.vad)
                 self.loop.start()
+                if self.stopping:
+                    self.loop.stop()          # never leave the microphone on after a stop
 
             self._try("microphone", start_loop)
 
         if voice and core.settings.get("mute_hotkey"):
             self._try("mute_hotkey", self.start_hotkey)
         self.loaded.set()
+        if self.stopping:
+            return
         core.events.publish("status", **self.status())
         self.warm_up()
         core.events.publish("status", **self.status())
@@ -331,6 +343,7 @@ class Runtime:
 
     def stop(self) -> None:
         """Stop the voice parts and release the microphone, speakers and camera."""
+        self.stopping = True
         if self.hotkey is not None:
             self.hotkey.stop()
         self.responder.stop()                 # cut off a reply that is being spoken
