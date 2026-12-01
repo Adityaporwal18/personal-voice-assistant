@@ -485,6 +485,11 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
 .meter-row { display: flex; align-items: center; gap: 12px; }
 .level { flex: 1; height: 8px; border-radius: 4px; background: rgba(var(--accent-rgb), 0.14); overflow: hidden; }
 .level em { display: block; height: 100%; width: 0; background: var(--accent); box-shadow: var(--glow); transition: width 0.12s linear; }
+.alert-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.alert-list li { display: grid; gap: 8px; padding: 10px; border: 1px solid rgba(255, 107, 120, 0.4); border-radius: 10px; font-size: 0.86rem; }
+.alert-list img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: #04070a; }
+.alert-list audio { width: 100%; height: 34px; }
+.alert-list small { color: var(--muted); }
 .notice-box { display: grid; gap: 10px; padding: 12px; border: 1px solid rgba(240, 179, 90, 0.5); border-radius: 8px; background: rgba(240, 179, 90, 0.06); }
 .notice-box > p { color: var(--warn); font-size: 0.9rem; }
 .heard-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 190px; overflow-y: auto; font-family: var(--mono); font-size: 0.78rem; }

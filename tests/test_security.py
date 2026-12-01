@@ -148,7 +148,8 @@ def test_sensitive_action_is_blocked_when_the_face_does_not_match(core):
     reply = core.brain.handle("yes")
     assert reply.outcomes[0].status == "blocked" and len(core.memory.facts()) == 1
     assert reply.ui == {"need_pin": True}
-    assert core.log.recent()[0]["status"] == "blocked"
+    tried = next(row for row in core.log.recent() if row["action"] == "forget_fact")
+    assert tried["status"] == "blocked"
 
     # The PIN is the way in when the face is not recognised.
     core.security.set_pin("4821")

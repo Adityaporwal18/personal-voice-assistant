@@ -207,6 +207,12 @@ function onEvent(event) {
     case "mic_level":
       showMicLevel(event);
       break;
+    case "intruder":
+      // Shown on every device, the paired phones too.
+      toast("Intruder alert: someone who is not you tried to give a command. See the Security screen.", true);
+      notice("Intruder alert: a voice or face that is not yours tried to give a command. The photo and sound are on the Security screen.");
+      if (activeScreen() === "security") loadIntruders();
+      break;
     case "learned":
       if (mine(event)) toast(`Learned for next time: "${event.heard}" means "${event.meant}".`);
       break;
@@ -941,6 +947,8 @@ async function loadSecurity() {
     const [devices, activity, data] = await Promise.all([
       api("/api/security/devices"), api("/api/activity"), api("/api/settings")]);
     setSliders(data.settings);
+    $("set-intruder_alert").checked = !!data.settings.intruder_alert;
+    loadIntruders();
     renderDevices(devices);
     $("log-body").innerHTML = activity.actions.map((row) => `
       <tr>
@@ -952,6 +960,43 @@ async function loadSecurity() {
       </tr>`).join("") || '<tr><td colspan="5" class="empty">No actions yet.</td></tr>';
   });
 }
+
+// Intruder alerts: photos and sound are fetched with this device's token, then shown.
+async function protectedUrl(path) {
+  const response = await fetch(path, { headers: { Authorization: `Bearer ${store.token}` } });
+  return response.ok ? URL.createObjectURL(await response.blob()) : "";
+}
+
+async function loadIntruders() {
+  const data = await run(() => api("/api/security/intruders"));
+  if (!data) return;
+  setTag("intruder-tag", data.enabled, "on", "off");
+  const list = $("intruder-list");
+  list.innerHTML = data.alerts.length ? "" : '<li style="border-color: var(--line)"><small>No alerts. Nobody else has tried to give a command.</small></li>';
+  for (const alert of data.alerts) {
+    const item = document.createElement("li");
+    const what = alert.kind === "face" ? "A face that is not yours" : "A voice that is not yours";
+    item.innerHTML = `<b>${esc(what)}</b><small>${esc(timeText(alert.ts))} · ${esc(alert.from)}${alert.kind === "voice" ? ` · voice score ${Number(alert.score).toFixed(2)}` : ""}</small>`;
+    list.append(item);
+    if (alert.photo) {
+      const image = document.createElement("img");
+      image.alt = "Photo taken by the laptop camera at that moment";
+      image.src = await protectedUrl(`/api/security/intruders/${alert.id}/photo`);
+      item.append(image);
+    }
+    if (alert.sound) {
+      const audio = document.createElement("audio");
+      audio.controls = true;
+      audio.preload = "none";
+      audio.src = await protectedUrl(`/api/security/intruders/${alert.id}/sound`);
+      item.append(audio);
+    }
+  }
+}
+
+$("intruder-clear").addEventListener("click", async () => {
+  if (await run(() => api("/api/security/intruders", { method: "DELETE" }))) { toast("Alerts deleted."); loadIntruders(); }
+});
 
 function renderDevices(data) {
   const rows = [`<li><span class="dot on"></span><span class="grow">Laptop<small>This computer</small></span></li>`];
@@ -1143,7 +1188,7 @@ $("pin-form").addEventListener("submit", async (event) => {
 // Settings that are a plain on/off switch: the input is called "set-<key>".
 const SWITCHES = ["wake_enabled", "phone_access", "voice_lock", "face_unlock", "private_mode",
   "silent_mode", "barge_in", "echo_cancellation", "noise_suppression", "auto_gain", "cloud_stt",
-  "think_ahead", "live_transcript"];
+  "think_ahead", "live_transcript", "intruder_alert", "share_active_app"];
 
 const MODE_HINTS = {
   auto: "Claude answers first. If it fails, Gemini, then Groq, then the offline model take over.",

@@ -24,6 +24,7 @@ from .routines import Routines
 from .scheduler import Scheduler
 from .screen_context import ScreenContext
 from .security import Security
+from .security.intruders import Intruders
 from .settings import Settings
 from .understand import Corrections
 
@@ -54,6 +55,7 @@ class Core:
         self.is_word = None
         self.memory = Memory(self.db)
         self.security = Security(self.db, self.settings)
+        self.intruders = Intruders(self)
         self.gate = Gate(self)
         self.brain = Brain(self)
 

@@ -28,6 +28,7 @@ class FaceLock:
         self._camera = camera
         self._detector = None
         self._recognizer = None
+        self.last_photo: bytes | None = None    # the photo of the last check, as JPEG
 
     def load(self) -> None:
         self._detector = cv2.FaceDetectorYN.create(
@@ -77,8 +78,12 @@ class FaceLock:
 
     def owner_in_front(self) -> bool:
         """Take one photo with the laptop camera and check it."""
+        self.last_photo = None
         try:
-            return self.matches(self._camera.frame())
+            frame = self._camera.frame()
+            ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            self.last_photo = encoded.tobytes() if ok else None
+            return self.matches(frame)
         except Exception:
             return False      # no camera, or no permission: treat as "not seen"
 

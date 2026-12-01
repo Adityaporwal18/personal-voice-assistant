@@ -463,6 +463,8 @@ class VoiceLoop:
                          "three failed voice checks: PIN needed" if locked
                          else "voice not recognised", device=source.device)
             if addressed:
+                # Keep the sound and a photo of whoever tried (see security/intruders.py).
+                core.intruders.alert("voice", LAPTOP, score, audio, take_photo=True)
                 core.events.publish("rejected", score=round(score, 2), device=LAPTOP,
                                     pin_needed=locked)
                 lang = core.reply_lang(LAPTOP)

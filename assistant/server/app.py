@@ -255,6 +255,7 @@ def create_app(core, runtime=None) -> FastAPI:
             core.log.add("voice_check", {"score": round(score, 2)}, "blocked",
                          "three failed voice checks: PIN needed" if locked
                          else "voice not recognised", device=who.device)
+            core.intruders.alert("voice", who.device, score, samples, take_photo=who.local)
             core.events.publish("rejected", score=round(score, 2), device=who.device,
                                 pin_needed=locked)
             key = "voice_locked" if locked else "not_verified"
@@ -664,6 +665,36 @@ def create_app(core, runtime=None) -> FastAPI:
         if core.security.face is not None:
             core.security.face.clear()
         return {"ok": True, **core.security.status()}
+
+    # --- security: intruder alerts ---------------------------------------------------------------
+
+    @app.get("/api/security/intruders")
+    def intruder_list(who: Client = Depends(client)):
+        names = {"laptop": "Laptop", **{d["id"]: d["name"] for d in core.security.devices.list()}}
+        return {"enabled": core.intruders.enabled(), "alerts": [
+            {"id": row["id"], "ts": row["ts"], "kind": row["kind"],
+             "from": names.get(row["device"], row["device"]), "score": row["score"],
+             "photo": bool(row["has_photo"]), "sound": bool(row["has_audio"])}
+            for row in core.intruders.recent()]}
+
+    @app.get("/api/security/intruders/{alert_id}/{part}")
+    def intruder_file(alert_id: int, part: str, who: Client = Depends(client)):
+        from fastapi.responses import Response
+
+        if part == "photo":
+            data, kind = core.intruders.photo(alert_id), "image/jpeg"
+        elif part == "sound":
+            data, kind = core.intruders.sound(alert_id), "audio/wav"
+        else:
+            raise HTTPException(404, "No such file.")
+        if not data:
+            raise HTTPException(404, "Nothing was kept for this alert.")
+        return Response(content=data, media_type=kind)
+
+    @app.delete("/api/security/intruders")
+    def intruder_clear(who: Client = Depends(laptop_only)):
+        core.intruders.clear()
+        return {"ok": True}
 
     # --- security: phones -------------------------------------------------------------------------
 

@@ -68,6 +68,8 @@ DEFAULTS: dict[str, object] = {
     "phone_access": True,
     # How many past exchanges the brain sees.
     "memory_turns": 6,
+    # Keep a photo and the sound when a stranger's voice or face tries a command.
+    "intruder_alert": True,
     # Tell the AI which app is in front, so "close this" and "save this" work.
     "share_active_app": True,
     # Speed: start speech to text and the AI while the user pauses, before it

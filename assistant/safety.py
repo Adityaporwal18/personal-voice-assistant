@@ -126,6 +126,11 @@ class Gate:
         if act.sensitive:
             problem = self.core.security.identity_problem(source)
             if problem:
+                face = self.core.security.face
+                if source.local and face is not None and self.core.security.face_unlock_active():
+                    # The camera did not see the owner: keep the photo it took.
+                    self.core.intruders.alert("face", source.device,
+                                              photo=getattr(face, "last_photo", None))
                 log.add(act.name, args, "blocked", problem, provider, source.device)
                 return Outcome(act.name, "blocked", problem, ui={"need_pin": True})
 
