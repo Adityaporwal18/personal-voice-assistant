@@ -25,14 +25,8 @@ def serve(voice: bool = True, open_browser: bool = True) -> int:
     core.runtime = runtime
     app = create_app(core, runtime)
 
-    try:
-        from ..scheduler import Scheduler
-
-        core.scheduler = Scheduler(core, runtime)
-        core.scheduler.start()
-    except ImportError:
-        pass
-
+    core.scheduler.runtime = runtime      # lets reminders be spoken on the laptop
+    core.scheduler.start()
     runtime.start(voice=voice)
 
     local_url = f"http://localhost:{port()}"

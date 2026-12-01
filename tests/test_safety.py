@@ -241,8 +241,14 @@ def test_delete_names_the_exact_file_and_waits(data_dir, laptop):
 
 
 def test_every_destructive_action_needs_confirmation():
-    for name in ("close_app", "delete_file"):
+    # Deleting, cancelling and closing always ask, whichever AI service picked them.
+    for name in ("close_app", "delete_file", "forget_fact", "cancel_scheduled"):
         assert REGISTRY[name].confirm is True, name
+    todo = REGISTRY["todo"]
+    assert todo.needs_confirm({"op": "remove"}) and todo.needs_confirm({"op": "clear"})
+    assert not todo.needs_confirm({"op": "add"})
+    # Deleting a file or a memory also needs the face or PIN check.
+    assert REGISTRY["delete_file"].sensitive and REGISTRY["forget_fact"].sensitive
 
 
 def test_hinglish_command_gets_a_hindi_question(data_dir, laptop):

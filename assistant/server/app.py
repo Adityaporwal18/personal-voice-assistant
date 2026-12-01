@@ -345,8 +345,8 @@ def create_app(core, runtime=None) -> FastAPI:
         return [
             {"name": act.name, "group": act.group, "description": act.description,
              "enabled": act.name not in disabled,
-             "asks": ("always" if act.confirm else "with free models" if act.confirm_free
-                      else "never")}
+             "asks": ("for deleting" if callable(act.confirm) else "always" if act.confirm
+                      else "with free models" if act.confirm_free else "never")}
             for act in REGISTRY.values()
         ]
 

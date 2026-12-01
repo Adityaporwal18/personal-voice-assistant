@@ -13,6 +13,7 @@ files or the camera, and that text must never be able to start an action.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 
@@ -21,6 +22,12 @@ from .actions.registry import REGISTRY
 from .providers.base import OnText, ToolCall
 from .providers.router import NoProviderError
 from .types import Outcome, Reply, Source
+
+MODE_PHRASE = re.compile(r"\b(auto|automatic|paid|free|offline)\s+(only\s+)?mode\b")
+PRIVATE_PHRASE = re.compile(r"\bprivate\s+mode\b")
+SWITCH_WORD = re.compile(r"\b(switch|change|go to|go into|turn|enable|disable|start|stop|"
+                         r"on|off|karo|kar|chalu|band|lagao|hatao)\b")
+QUESTION_WORD = re.compile(r"\b(what|how|why|which|when|explain|kya|kaise|kyun|kyu)\b")
 
 PENDING_SECONDS = 45     # how long a "yes or no" question stays open
 MAX_ACTIONS = 3          # most actions accepted from one command
@@ -44,6 +51,8 @@ class Brain:
         with self._lock:
             lang = language.detect(text)
             reply = self._answer_pending(text, source, lang, on_text, on_reset)
+            if reply is None:
+                reply = self._mode_switch(text, source, on_text)
             if reply is None:
                 reply = self._think(text, source, lang, on_text, on_reset)
             reply.lang = language.voice_lang(reply.text) if reply.text else lang
@@ -104,6 +113,36 @@ class Brain:
         self._publish(outcome)
         return self._reply_for(pending["text"], "", [outcome], pending["provider"],
                                on_text, on_reset)
+
+    # --- spoken mode switches ------------------------------------------------
+
+    def _mode_switch(self, text, source, on_text) -> Reply | None:
+        """ "Switch to free mode" and "private mode on" are understood here in code.
+
+        They must work even when the AI services of the current mode cannot
+        answer (for example: Paid only mode after the credit has run out).
+        The request still goes through the safety gate and the action log.
+        """
+        words = text.lower()
+        # A question about a mode ("what is free mode?") is not a switch.
+        if len(words.split()) > 9 or QUESTION_WORD.search(words) or not SWITCH_WORD.search(words):
+            return None
+        call = None
+        mode = MODE_PHRASE.search(words)
+        private = PRIVATE_PHRASE.search(words)
+        if private:
+            off = bool(re.search(r"\b(off|band|stop|disable|hatao)\b", words))
+            call = ToolCall("set_private_mode", {"on": not off})
+        elif mode:
+            name = {"automatic": "auto"}.get(mode.group(1), mode.group(1))
+            call = ToolCall("set_ai_mode", {"mode": name})
+        if call is None:
+            return None
+        outcome = self._do(call, text, source, "en", "rule", on_text)
+        self._publish(outcome)
+        if on_text:
+            on_text(outcome.message)
+        return Reply(text=outcome.message, provider="", outcomes=[outcome])
 
     # --- steps 2 to 5 --------------------------------------------------------
 

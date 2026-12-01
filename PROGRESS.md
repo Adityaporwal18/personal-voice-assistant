@@ -36,3 +36,8 @@ Two lines per build step (the steps are the build order in section 11 of the pla
 
 - Done: voice lock (SpeechBrain ECAPA voice print), face unlock (OpenCV YuNet and SFace), PIN with lock-out after five wrong tries, enrolment from the Security screen, and the face or PIN check before deleting.
 - Tests: 232 pass. With the real models on this laptop: the enrolled voice passes and other voices are rejected, and the enrolled face matches while a different face and an empty picture do not.
+
+## Step 8: remaining actions, reminders and memory
+
+- Done: reminders, alarms and timers that survive a restart, the to-do list, remembered facts, the last few turns as context, and "switch to free mode" and "private mode" by voice (these work even when no AI service can answer).
+- Tests: 332 pass. One test sends every action in the allowlist through the whole pipeline in Auto mode and again in Free only mode.

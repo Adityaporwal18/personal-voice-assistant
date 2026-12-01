@@ -31,7 +31,7 @@ class EventBus:
 
         return unsubscribe
 
-    def publish(self, kind: str, **data) -> None:
+    def publish(self, kind: str, /, **data) -> None:
         event = {"type": kind, "ts": time.time(), **data}
         with self._lock:
             listeners = list(self._listeners)

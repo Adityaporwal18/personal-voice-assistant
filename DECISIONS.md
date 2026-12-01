@@ -72,3 +72,13 @@ One line for each choice the plan left open. The plan is `full-project.md`; sect
 - A correct PIN unlocks that one device for 10 minutes. Five wrong PINs lock the PIN for 5 minutes.
 - Before a sensitive action: on the laptop the face is checked if a face is enrolled; on a phone the PIN must have been typed if a PIN is set.
 - Until you enrol a voice, the voice lock does nothing, so the assistant works out of the box.
+
+## Reminders, to-do list, memory
+
+- Reminders, alarms and timers are rows in the local database and are checked once a second. One that came due while the laptop was off is announced at the next start, with the time it was due.
+- Extra actions needed to make section 4 usable: `list_scheduled`, `cancel_scheduled`, `remember_fact`, `forget_fact`, `set_ai_mode` and `set_private_mode`. With `delete_file` that makes 30 actions in the allowlist (the 23 of section 4 plus 7).
+- Cancelling a reminder, removing a to-do item and forgetting a fact count as deleting, so they ask for confirmation.
+- The AI sees the last 6 exchanges, and only those from the last 30 minutes. Older talk is treated as a new conversation.
+- Remembered facts are added to each command as background. They are never deleted without a spoken yes.
+- "Switch to free mode", "switch to offline mode" and "private mode on" are also recognised by a simple rule in code, so they work when the current mode has no working AI service. They still pass through the safety gate and the action log.
+- Private mode means: only the offline AI is used. Speech to text already runs on the laptop.

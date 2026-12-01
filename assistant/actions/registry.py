@@ -45,6 +45,7 @@ class Action:
             "properties": {
                 name: {k: v for k, v in spec.items() if k != "multiline"}
                 for name, spec in self.params.items()
+                if not name.startswith("_")      # values filled in by the app, not the AI
             },
             "required": self.required,
             "additionalProperties": False,
@@ -86,7 +87,7 @@ def validate_args(act: Action, args) -> dict:
     """
     if not isinstance(args, dict):
         raise ActionError("The action input was not valid")
-    unknown = set(args) - set(act.params)
+    unknown = (set(args) - set(act.params)) | {name for name in args if name.startswith("_")}
     if unknown:
         raise ActionError(f"Unexpected input: {', '.join(sorted(unknown))}")
     missing = [name for name in act.required if args.get(name) in (None, "")]

@@ -19,6 +19,7 @@ from .events import EventBus
 from .memory import Memory
 from .providers import Router, default_providers, is_online
 from .safety import Gate
+from .scheduler import Scheduler
 from .security import Security
 from .settings import Settings
 
@@ -47,9 +48,11 @@ class Core:
         self.gate = Gate(self)
         self.brain = Brain(self)
 
-        # Filled in later by the parts that need hardware (camera, scheduler).
+        # Reminders, alarms and timers. The checking thread starts with the server.
+        self.scheduler = Scheduler(self)
+
+        # Filled in later by the part that needs hardware.
         self.camera = None
-        self.scheduler = None
 
         # What the assistant is doing now: idle, listening, thinking or speaking.
         self.state = "idle"
@@ -60,6 +63,5 @@ class Core:
             self.events.publish("state", state=state, device=device)
 
     def close(self) -> None:
-        if self.scheduler:
-            self.scheduler.stop()
+        self.scheduler.stop()
         self.db.close()
