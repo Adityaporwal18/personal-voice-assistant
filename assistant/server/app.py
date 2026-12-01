@@ -264,6 +264,7 @@ def create_app(core, runtime=None) -> FastAPI:
         return await run_in_threadpool(handle_vision, who, data, question[:500], mode)
 
     def handle_vision(who: Client, data: bytes, question: str, mode: str) -> dict:
+        from ..actions.registry import ActionError
         from ..vision import MODES, ask_about_image, prepare_image
 
         if mode not in MODES:
@@ -279,17 +280,28 @@ def create_app(core, runtime=None) -> FastAPI:
             from ..audio.tts import SpeechQueue
 
             speech = SpeechQueue(responder.speaker, play)
+        action_name = {"describe": "camera_describe", "read": "camera_read_text",
+                       "identify": "camera_identify"}.get(mode, "screen_explain")
         core.set_state("thinking", who.device)
         try:
             answer = ask_about_image(core, jpeg, question, mode, source)
             if speech:
                 for sentence in answer.replace("।", "। ").split(". "):
                     speech.say(sentence)
+        except ActionError as exc:
+            core.log.add(action_name, {"question": question}, "failed", str(exc),
+                         device=who.device)
+            raise HTTPException(503, str(exc)) from exc
         finally:
             if speech:
                 speech.close()
             core.set_state("idle", who.device)
-        return {"text": answer, "provider": core.router.last_used}
+        provider = core.router.last_used
+        core.log.add(action_name, {"question": question}, "done", "answered from a photo",
+                     provider, who.device)
+        core.memory.add_turn("user", question or f"(photo: {mode})", device=who.device)
+        core.memory.add_turn("assistant", answer, provider, who.device)
+        return {"text": answer, "provider": provider}
 
     # --- activity, settings, actions --------------------------------------------------------
 

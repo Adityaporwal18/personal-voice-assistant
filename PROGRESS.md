@@ -26,3 +26,8 @@ Two lines per build step (the steps are the build order in section 11 of the pla
 
 - Done: FastAPI backend with token and local-network checks, a live WebSocket, and the web app: home with the animated orb and live transcript, activity, camera, security and settings screens. It installs on Android as a home-screen app.
 - Tests: 198 pass (26 for the server). The app was opened in Chrome on this laptop: all five screens render, a typed command streams its reply, and the phone-width layout has no overflow.
+
+## Step 6: camera and screen understanding
+
+- Done: camera describe, read text and identify, plus screen explain. Photos come from the laptop camera, from the Camera screen, or from a phone. Picture answers come from an AI call that has no tools.
+- Tests: 215 pass. Not run on real hardware: the laptop camera and the screenshot need macOS permissions that only you can give (see TODO).
