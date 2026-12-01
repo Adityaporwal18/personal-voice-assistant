@@ -40,7 +40,7 @@ APP_PARAM = {"app": {"type": "string", "maxLength": 60,
         prepare=_resolve_app)
 def open_app(ctx, app: str) -> ActionResult:
     laptop.open_app(app)
-    return ActionResult(True, f"Opened {app}.")
+    return ActionResult(True, f"Opened {app}.", hi=f"{app} खोल दिया है।")
 
 
 @action("close_app", GROUP,
@@ -50,7 +50,7 @@ def open_app(ctx, app: str) -> ActionResult:
         prepare=_resolve_running_app, confirm=True)
 def close_app(ctx, app: str) -> ActionResult:
     laptop.quit_app(app)
-    return ActionResult(True, f"Asked {app} to close.")
+    return ActionResult(True, f"Asked {app} to close.", hi=f"{app} बंद कर दिया है।")
 
 
 @action("set_volume", GROUP,
@@ -67,18 +67,20 @@ def set_volume(ctx, level: int | None = None, change: str | None = None) -> Acti
     if level is not None:
         laptop.set_muted(False)
         laptop.set_volume(level)
-        return ActionResult(True, f"Volume set to {level} percent.", {"level": level})
+        return ActionResult(True, f"Volume set to {level} percent.", {"level": level},
+                            hi=f"आवाज़ {level} प्रतिशत कर दी है।")
     if change == "mute":
         laptop.set_muted(True)
-        return ActionResult(True, "Muted.")
+        return ActionResult(True, "Muted.", hi="आवाज़ बंद कर दी है।")
     if change == "unmute":
         laptop.set_muted(False)
-        return ActionResult(True, "Unmuted.")
+        return ActionResult(True, "Unmuted.", hi="आवाज़ चालू कर दी है।")
     if change in ("up", "down"):
         new = max(0, min(100, laptop.get_volume() + (10 if change == "up" else -10)))
         laptop.set_muted(False)
         laptop.set_volume(new)
-        return ActionResult(True, f"Volume is now {new} percent.", {"level": new})
+        return ActionResult(True, f"Volume is now {new} percent.", {"level": new},
+                            hi=f"आवाज़ अब {new} प्रतिशत है।")
     raise ActionError("Say a volume level, or up, down, mute or unmute.")
 
 
@@ -97,7 +99,8 @@ def set_brightness(ctx, level: int | None = None, change: str | None = None) -> 
             raise ActionError("Say a brightness level, or up or down.")
         level = max(0, min(100, laptop.get_brightness() + (15 if change == "up" else -15)))
     laptop.set_brightness(level)
-    return ActionResult(True, f"Brightness set to {level} percent.", {"level": level})
+    return ActionResult(True, f"Brightness set to {level} percent.", {"level": level},
+                        hi=f"स्क्रीन की रोशनी {level} प्रतिशत कर दी है।")
 
 
 @action("lock_screen", GROUP,
@@ -106,7 +109,7 @@ def set_brightness(ctx, level: int | None = None, change: str | None = None) -> 
         confirm_free=True)
 def lock_screen(ctx) -> ActionResult:
     laptop.lock_screen()
-    return ActionResult(True, "The laptop is locked.")
+    return ActionResult(True, "The laptop is locked.", hi="लैपटॉप लॉक कर दिया है।")
 
 
 @action("take_screenshot", GROUP,
@@ -117,7 +120,8 @@ def take_screenshot(ctx) -> ActionResult:
     path = data_dir() / "screenshots" / f"Screenshot {time.strftime('%Y-%m-%d at %H.%M.%S')}.png"
     laptop.screenshot(path)
     return ActionResult(True, "Saved a screenshot in the screenshots folder.",
-                        {"file": path.name}, ui={"screenshot": path.name})
+                        {"file": path.name}, ui={"screenshot": path.name},
+                        hi="स्क्रीनशॉट ले लिया है। वह screenshots फ़ोल्डर में है।")
 
 
 @action("battery_status", GROUP,
@@ -126,4 +130,6 @@ def take_screenshot(ctx) -> ActionResult:
 def battery_status(ctx) -> ActionResult:
     info = laptop.battery()
     state = "charging" if info["charging"] else "on battery"
-    return ActionResult(True, f"Battery is at {info['percent']} percent, {state}.", info)
+    state_hi = "चार्ज हो रही है" if info["charging"] else "चार्जर नहीं लगा है"
+    return ActionResult(True, f"Battery is at {info['percent']} percent, {state}.", info,
+                        hi=f"बैटरी {info['percent']} प्रतिशत है, {state_hi}।")

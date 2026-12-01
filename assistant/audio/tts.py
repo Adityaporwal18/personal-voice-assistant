@@ -21,6 +21,10 @@ LINKS = re.compile(r"https?://\S+")
 EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️]")
 
 
+KEEP_SENTENCES = 60      # how many spoken sentences are kept ready (about 15 MB)
+KEEP_UP_TO = 120         # only short sentences are kept
+
+
 def clean(text: str) -> str:
     text = LINKS.sub("link", text)
     text = MARKDOWN.sub("", text)
@@ -34,11 +38,15 @@ class Speaker:
         self._kokoro = None
         self._backends: dict = {}     # one sound-spelling engine per language
         self._lock = threading.Lock()
+        # Sentences that were spoken before, ready to play again at once.
+        # Making a sentence takes about a third of the time it takes to say it,
+        # and the same short replies come back often ("Opened Google Chrome.").
+        self._ready: dict[tuple, tuple[np.ndarray, int]] = {}
 
     def load(self) -> None:
         from kokoro_onnx import Kokoro
 
-        self._kokoro = Kokoro(str(models.path("kokoro_model")), str(models.path("kokoro_voices")))
+        self._kokoro = Kokoro(str(models.kokoro_model()), str(models.path("kokoro_voices")))
 
     def ready(self) -> bool:
         return self._kokoro is not None
@@ -73,14 +81,22 @@ class Speaker:
         else:
             voice = str(self._settings.get("voice_en"))
             lang = "en-gb" if voice.startswith("b") else "en-us"
+        speed = float(self._settings.get("voice_speed"))
+        key = (text, voice, speed)
         with self._lock:
+            if key in self._ready:
+                return self._ready[key]
             phonemes = self._phonemes(text, lang)
             if not phonemes:
                 return np.zeros(0, dtype=np.float32), 24000
             samples, rate = self._kokoro.create(
-                phonemes, voice=voice, speed=float(self._settings.get("voice_speed")),
-                lang=lang, is_phonemes=True)
-        return samples.astype(np.float32), rate
+                phonemes, voice=voice, speed=speed, lang=lang, is_phonemes=True)
+            samples = samples.astype(np.float32)
+            if len(text) <= KEEP_UP_TO:
+                if len(self._ready) >= KEEP_SENTENCES:
+                    self._ready.pop(next(iter(self._ready)))      # forget the oldest
+                self._ready[key] = (samples, rate)
+        return samples, rate
 
 
 class SpeechQueue:

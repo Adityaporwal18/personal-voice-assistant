@@ -141,6 +141,10 @@ class Brain:
         self._lock = threading.Lock()        # one command at a time
         self._pending: dict | None = None    # the question waiting for "yes"
         self._last_said: dict[str, str] = {}  # the last command of each device, as heard
+        # An AI answer asked for during the user's pause, kept for the moment
+        # the command is confirmed as finished.
+        self._ahead: dict | None = None
+        self._ahead_lock = threading.Lock()
 
     # --- public --------------------------------------------------------------
 
@@ -185,6 +189,59 @@ class Brain:
             reply.turn_id = memory.add_turn("assistant", reply.text, reply.provider,
                                             source.device)
             return reply
+
+    def think_ahead(self, text: str, source: Source) -> bool:
+        """Ask the AI about a command that is probably finished (the user paused).
+
+        Only the AI's choice is fetched. Nothing is run and nothing is saved:
+        that happens in handle(), once the recording has really ended. If the
+        user goes on talking, the answer is simply not used. Returns True
+        when an answer was fetched.
+        """
+        text = " ".join(str(text).split())
+        if not text or not self.core.settings.get("think_ahead") or self._pending is not None:
+            return False
+        name = self.core.settings.name
+        silent = bool(self.core.settings.get("silent_mode"))
+        if (language.is_stop_command(text, name) or MEANT.match(text)
+                or language.silent_request(text, silent) is not None
+                or MODE_PHRASE.search(" ".join(language.plain_words(text)))
+                or PRIVATE_PHRASE.search(" ".join(language.plain_words(text)))):
+            return False              # a rule in code answers these at once anyway
+        with self._ahead_lock:
+            understood = understand.improve(self.core, text)
+            system, messages = self._prompt(understood)
+            try:
+                decision, provider = self._decide(system, messages, language.detect(text),
+                                                  None, None)
+            except NoProviderError:
+                return False
+            self._ahead = {"text": understood, "device": source.device, "decision": decision,
+                           "provider": provider, "at": time.time()}
+        return True
+
+    def ahead_text(self, text: str, device: str) -> str:
+        """The plain-words answer fetched during the pause, if there is one."""
+        ahead = self._ahead
+        if ahead and ahead["device"] == device and not ahead["decision"].calls \
+                and not ahead["decision"].failed and not ahead["decision"].hard:
+            return ahead["decision"].text
+        return ""
+
+    def _take_ahead(self, text: str, source: Source) -> tuple[Decision, str] | None:
+        """The answer fetched during the pause, if it is for exactly this command."""
+        with self._ahead_lock:           # waits for an answer that is still on its way
+            ahead, self._ahead = self._ahead, None
+        if (ahead and ahead["text"] == text and ahead["device"] == source.device
+                and time.time() - ahead["at"] < 20):
+            return ahead["decision"], ahead["provider"]
+        return None
+
+    def _prompt(self, text: str) -> tuple[str, list[dict]]:
+        core = self.core
+        system = prompts.system_prompt(core.settings.name)
+        history = core.memory.recent_messages(int(core.settings.get("memory_turns")))
+        return system, history + [{"role": "user", "content": self._context() + text}]
 
     def confirm(self, yes: bool, source: Source | None = None,
                 on_text: OnText | None = None) -> Reply:
@@ -427,11 +484,16 @@ class Brain:
 
     def _think(self, text, source, lang, on_text, on_reset) -> Reply:
         core = self.core
-        system = prompts.system_prompt(core.settings.name)
-        history = core.memory.recent_messages(int(core.settings.get("memory_turns")))
-        messages = history + [{"role": "user", "content": self._context() + text}]
+        system, messages = self._prompt(text)
         try:
-            decision, provider = self._decide(system, messages, lang, on_text, on_reset)
+            ahead = self._take_ahead(text, source)
+            if ahead is not None:
+                decision, provider = ahead
+                core.router.last_used = provider
+                if decision.text and not decision.calls and not decision.failed and on_text:
+                    on_text(decision.text)       # the answer was written during the pause
+            else:
+                decision, provider = self._decide(system, messages, lang, on_text, on_reset)
             if decision.hard and not decision.calls:
                 # A hard question: let the stronger model write the answer.
                 answer = core.router.answer(system, messages, on_text, on_reset, hard=True)
@@ -556,12 +618,21 @@ class Brain:
             return Reply(text=ready[0], provider=self.core.router.last_used or provider,
                          outcomes=outcomes, ui=ui)
 
-        # The small offline model needs several seconds for every reply. For a
-        # plain action with nothing to report, the ready sentence is spoken
-        # instead of asking it to rephrase.
+        # A plain action that worked has a ready sentence, in English and in
+        # Hindi ("Opened Chrome." / "Chrome खोल दिया है।"). It is spoken at once.
+        # Asking the AI to word it would add about a second and say the same.
+        lang = language.detect(user_text)
+        if outcomes and all(o.status == "done" and o.hi for o in outcomes):
+            text = " ".join(o.hi if lang == "hi" else o.message for o in outcomes)
+            if on_text:
+                on_text(text)
+            return Reply(text=text, provider=provider, outcomes=outcomes, ui=ui)
+
+        # The small offline model needs several seconds for every reply. For
+        # anything with nothing to report, its plain message is spoken instead.
         chosen = self.core.router.providers.get(provider)
         if chosen is not None and chosen.local and all(o.data is None for o in outcomes):
-            text = " ".join(o.message for o in outcomes)
+            text = " ".join((o.hi if lang == "hi" and o.hi else o.message) for o in outcomes)
             if on_text:
                 on_text(text)
             return Reply(text=text, provider=provider, outcomes=outcomes, ui=ui)

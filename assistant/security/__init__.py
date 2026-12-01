@@ -87,7 +87,15 @@ class Security:
         """True when a voice print is saved and the lock is switched on."""
         return bool(self._settings.get("voice_lock") and self.voice and self.voice.enrolled())
 
-    def voice_allowed(self, audio, device: str, count: bool = True) -> tuple[bool, float]:
+    def voice_check_needed(self, audio, device: str) -> bool:
+        """True when this speech must be compared with the saved voice."""
+        if not self.voice_lock_active() or self.is_unlocked(device) or device in self._pin_needed:
+            return False
+        short = len(audio) < SHORT_SPEECH_SECONDS * 16000
+        return not (short and time.time() - self._voice_ok_at.get(device, 0) < RECENT_SECONDS)
+
+    def voice_allowed(self, audio, device: str, count: bool = True,
+                      score: float | None = None) -> tuple[bool, float]:
         """Is this the owner's voice? A PIN-unlocked device is always allowed.
 
         Three failed checks in a row stop voice commands from that device
@@ -96,6 +104,7 @@ class Security:
 
         count: False for sound that was only overheard (while listening for a
         follow-up). A failed check there does not count towards the three.
+        score: the voice score, if it was already worked out during the pause.
         """
         if not self.voice_lock_active() or self.is_unlocked(device):
             return True, 1.0
@@ -106,7 +115,8 @@ class Security:
         short = len(audio) < SHORT_SPEECH_SECONDS * 16000
         if short and time.time() - self._voice_ok_at.get(device, 0) < RECENT_SECONDS:
             return True, 1.0
-        score = self.voice.score(audio)
+        if score is None:
+            score = self.voice.score(audio)
         threshold = float(self._settings.get("voice_threshold"))
         allowed = score >= threshold
         self.last_voice[device] = {"score": round(score, 2), "allowed": allowed,

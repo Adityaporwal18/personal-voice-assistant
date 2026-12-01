@@ -68,6 +68,12 @@ DEFAULTS: dict[str, object] = {
     "phone_access": True,
     # How many past exchanges the brain sees.
     "memory_turns": 6,
+    # Speed: start speech to text and the AI while the user pauses, before it
+    # is certain that the command is finished. The work is thrown away if the
+    # user goes on talking.
+    "think_ahead": True,
+    # Show the words on the Home screen while the user is still speaking.
+    "live_transcript": True,
     # Strict tool calls at the AI service: "retry" (only when a call had to be
     # asked for again; fast) or "always" (about one second slower with Claude).
     "strict_tools": "retry",

@@ -41,7 +41,7 @@ def run_setup() -> int:
             failed.append(label)
             print(f"  FAILED: {exc}")
 
-    step("Voice (Kokoro, about 340 MB)", lambda: (
+    step("Voice (Kokoro, about 120 MB)", lambda: (
         models.ensure("kokoro_voices", _progress("voices")),
         models.ensure("kokoro_model", _progress("model"))))
     step("Wake phrase (Vosk, about 40 MB)", lambda: models.ensure_vosk(_progress("vosk")))

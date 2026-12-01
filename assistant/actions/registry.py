@@ -21,6 +21,10 @@ class ActionResult:
     message: str                 # short summary in plain English
     data: object = None          # details the brain can use in its reply
     speak: str | None = None     # a ready reply (camera answers); skips rephrasing
+    # The same message as one complete Hindi sentence. An action that gives
+    # this says: "my message can be spoken as it is". The assistant then
+    # answers at once, in English or Hindi, without asking the AI to word it.
+    hi: str | None = None
     ui: dict | None = None       # a hint for the app, for example {"screen": "camera"}
 
 

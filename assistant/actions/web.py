@@ -75,7 +75,8 @@ def web_search(ctx, query: str, open_in_browser: bool = False) -> ActionResult:
     page = "https://www.google.com/search?q=" + quote_plus(query)
     if open_in_browser:
         laptop.open_url(page)
-        return ActionResult(True, f"Opened a web search for {query}.")
+        return ActionResult(True, f"Opened a web search for {query}.",
+                            hi=f"{query} के लिए वेब सर्च खोल दी है।")
     results = search_web(query)
     if not results:
         laptop.open_url(page)
@@ -99,22 +100,26 @@ def resolve_site(site: str) -> str:
 
 
 def _resolve_site(ctx, args: dict) -> dict:
-    return {**args, "site": resolve_site(args["site"])}
+    # "_name" is what the user called it ("Gmail"), for the spoken reply.
+    name = args["site"].strip()
+    return {**args, "site": resolve_site(name), "_name": name if "/" not in name else "the page"}
 
 
 @action("open_site", GROUP,
         "Open a website in the browser. Give a well-known name such as YouTube or Gmail, or "
         "a web address.",
         params={"site": {"type": "string", "maxLength": 200,
-                         "description": "Site name or web address"}},
+                         "description": "Site name or web address"},
+                "_name": {"type": "string", "maxLength": 200}},
         required=["site"],
         describe=lambda a: f"open {a['site']}",
         prepare=_resolve_site)
-def open_site(ctx, site: str) -> ActionResult:
+def open_site(ctx, site: str, _name: str = "") -> ActionResult:
     if blocklist.url_blocked(site):
         raise ActionError(blocklist.BLOCK_REASON)
     laptop.open_url(site)
-    return ActionResult(True, f"Opened {site}.")
+    name = _name or "the page"
+    return ActionResult(True, f"Opened {name}.", hi=f"{name} खोल दिया है।")
 
 
 # --- weather -----------------------------------------------------------------
@@ -213,6 +218,8 @@ def youtube_play(ctx, query: str) -> ActionResult:
         match = None
     if match:
         laptop.open_url(f"https://www.youtube.com/watch?v={match.group(1)}")
-        return ActionResult(True, f"Playing {query} on YouTube.")
+        return ActionResult(True, f"Playing {query} on YouTube.",
+                            hi=f"YouTube पर {query} चला दिया है।")
     laptop.open_url(results_page)
-    return ActionResult(True, f"Opened YouTube results for {query}.")
+    return ActionResult(True, f"Opened YouTube results for {query}.",
+                        hi=f"YouTube पर {query} के नतीजे खोल दिए हैं।")

@@ -299,7 +299,7 @@ def test_done_without_a_tool_call_is_retried_and_then_works(data_dir, world, mod
     assert "did not call a tool" in retry_messages[-1]["content"]
     assert world.did("open_app") == [("open_app", "Google Chrome")]
     assert reply.outcomes[0].status == "done"
-    assert "".join(spoken) == "Chrome is open."                      # the false "done" was never spoken
+    assert "".join(spoken) == "Opened Google Chrome."                # the false "done" was never spoken
 
 
 @pytest.mark.parametrize("mode", MODES)

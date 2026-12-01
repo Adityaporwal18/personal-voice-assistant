@@ -89,7 +89,8 @@ def _resolve_folder(ctx, args: dict) -> dict:
         prepare=_resolve_folder)
 def open_folder(ctx, folder: str) -> ActionResult:
     laptop.open_path(Path(folder))
-    return ActionResult(True, f"Opened the {Path(folder).name} folder.")
+    return ActionResult(True, f"Opened the {Path(folder).name} folder.",
+                        hi=f"{Path(folder).name} फ़ोल्डर खोल दिया है।")
 
 
 @action("create_note", GROUP,
@@ -103,7 +104,8 @@ def create_note(ctx, title: str, text: str) -> ActionResult:
     slug = re.sub(r"[^\w\- ]+", "", title).strip()[:50] or "note"
     path = notes_dir() / f"{time.strftime('%Y-%m-%d %H.%M')} {slug}.md"
     path.write_text(f"# {title}\n\n{text}\n", encoding="utf-8")
-    return ActionResult(True, f"Saved the note {title}.", {"file": path.name})
+    return ActionResult(True, f"Saved the note {title}.", {"file": path.name},
+                        hi=f"{title} नाम का नोट सेव कर दिया है।")
 
 
 def _resolve_file_to_delete(ctx, args: dict) -> dict:
@@ -142,4 +144,5 @@ def _resolve_file_to_delete(ctx, args: dict) -> dict:
 def delete_file(ctx, name: str) -> ActionResult:
     path = Path(name)
     laptop.move_to_trash(path)
-    return ActionResult(True, f"Moved {path.name} to the Trash.")
+    return ActionResult(True, f"Moved {path.name} to the Trash.",
+                        hi=f"{path.name} को Trash में डाल दिया है।")

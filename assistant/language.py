@@ -47,6 +47,22 @@ class SentenceSplitter:
     def __init__(self, on_sentence):
         self._on_sentence = on_sentence
         self._buffer = ""
+        self._first = True
+
+    def _out(self, sentence: str) -> None:
+        """Hand out one sentence. A long first sentence goes out in two parts.
+
+        The voice needs about a third of a sentence's length to make it. So
+        the first sound comes sooner when the first part is short: "Battery
+        is at 76 percent," starts playing while "on battery." is being made.
+        """
+        if self._first:
+            self._first = False
+            cut = sentence.find(", ", 12)
+            if len(sentence) > 34 and 0 < cut < len(sentence) - 8:
+                self._on_sentence(sentence[:cut + 1])
+                sentence = sentence[cut + 2:]
+        self._on_sentence(sentence)
 
     def feed(self, piece: str) -> None:
         self._buffer += piece
@@ -57,16 +73,17 @@ class SentenceSplitter:
             sentence = self._buffer[:match.start()].strip()
             self._buffer = self._buffer[match.end():]
             if sentence:
-                self._on_sentence(sentence)
+                self._out(sentence)
 
     def flush(self) -> None:
         sentence = self._buffer.strip()
         self._buffer = ""
         if sentence:
-            self._on_sentence(sentence)
+            self._out(sentence)
 
     def reset(self) -> None:
         self._buffer = ""
+        self._first = True
 
 
 # --- Hindi letters to English letters -------------------------------------------

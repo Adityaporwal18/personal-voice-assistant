@@ -157,6 +157,7 @@ button, input, select { font: inherit; color: inherit; }
 }
 .transcript::-webkit-scrollbar { display: none; }
 .heard { color: var(--muted); font-size: 0.95rem; min-height: 1.4em; }
+.heard.partial { opacity: 0.6; font-style: italic; }
 .heard:not(:empty)::before { content: "\201C"; }
 .heard:not(:empty)::after { content: "\201D"; }
 .understood { color: var(--muted); font-size: 0.82rem; margin-top: 2px; }

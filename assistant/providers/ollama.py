@@ -158,6 +158,18 @@ class OllamaProvider(Provider):
                 return True
         return False
 
+    def preload(self) -> None:
+        """Read the model into memory and keep it there for 30 minutes."""
+        if not self.configured():
+            return
+        try:
+            with self._client(120.0) as client:
+                client.post(f"{self.url}/api/chat", json={
+                    "model": self.model, "messages": [], "keep_alive": "30m",
+                    "options": {"num_ctx": 8192}})
+        except httpx.HTTPError:
+            pass
+
     def stop_server(self) -> None:
         """Stop the Ollama server, but only if this app started it."""
         server, self._server = self._server, None

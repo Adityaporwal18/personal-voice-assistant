@@ -113,9 +113,28 @@ class Scheduler:
             pass   # the reminder was still shown in the app and as a notification
 
 
+def _clock(moment: datetime) -> tuple[int, int, str]:
+    hour = moment.hour % 12 or 12
+    return hour, moment.minute, "AM" if moment.hour < 12 else "PM"
+
+
+def describe_time_hi(timestamp: float) -> str:
+    """A time the way it is said in Hindi: "आज शाम 6 बजे", "कल सुबह 7 बजकर 30 मिनट पर"."""
+    moment = datetime.fromtimestamp(timestamp)
+    days = (moment.date() - datetime.now().date()).days
+    day = {0: "आज", 1: "कल", -1: "कल"}.get(days, f"{moment.day} तारीख को")
+    part = ("सुबह" if 4 <= moment.hour < 12 else "दोपहर" if moment.hour < 16
+            else "शाम" if moment.hour < 20 else "रात")
+    hour, minute, _ = _clock(moment)
+    clock = f"{hour} बजे" if minute == 0 else f"{hour} बजकर {minute} मिनट पर"
+    return f"{day} {part} {clock}"
+
+
 def describe_time(timestamp: float) -> str:
-    """A time the way a person would say it: "today at 18:00"."""
+    """A time the way a person would say it: "today at 6 PM", "tomorrow at 7:30 AM"."""
     moment = datetime.fromtimestamp(timestamp)
     days = (moment.date() - datetime.now().date()).days
     day = {0: "today", 1: "tomorrow", -1: "yesterday"}.get(days, f"on {moment:%A %d %B}")
-    return f"{day} at {moment:%H:%M}"
+    hour, minute, half = _clock(moment)
+    clock = f"{hour} {half}" if minute == 0 else f"{hour}:{minute:02d} {half}"
+    return f"{day} at {clock}"

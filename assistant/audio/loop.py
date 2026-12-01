@@ -31,6 +31,26 @@ from .vad import Endpointer, EnergyVad
 LAPTOP = "laptop"
 QUESTION_WAIT = 8.0      # shortest wait for the answer to a "yes or no" question
 
+# Speed. The assistant must wait 1.5 seconds of silence before it knows the
+# command is over. That time is not wasted: after this much silence it starts
+# the voice check, speech to text and the AI on what it has so far. If the
+# user goes on talking, that work is thrown away.
+AHEAD_AFTER = 0.3        # seconds of silence before starting ahead
+PARTIAL_EVERY = 1.3      # seconds between live transcripts while the user speaks
+
+
+class _Ahead:
+    """Work started during the user's pause, for the recording made so far."""
+
+    def __init__(self):
+        self.cancelled = False
+        self.done = threading.Event()
+        self.score: float | None = None      # the voice score, if a check was needed
+        self.rejected = False                # the voice did not match: nothing more was done
+        self.heard = None                    # the transcript
+        self.thought = False                 # the AI was asked too
+        self.took = 0.0
+
 # Barge-in. A frame counts as "the user is speaking" when all three hold:
 #   - the voice detector is sure it is speech,
 #   - it is loud enough to be a person near the laptop, and
@@ -74,6 +94,9 @@ class VoiceLoop:
         # How loud the user's own voice is (learned from the wake phrase and
         # from each command), and when that was last heard.
         self._asked = False                 # the last reply was a question to the user
+        self._ahead: _Ahead | None = None   # work started during the pause that ended the command
+        self._partial_busy = threading.Event()
+        self._silence_wait = 0.0            # how long the pause was that ended the last recording
         self._user_level = 0.0
         self._user_level_at = 0.0
         self._woke_by_voice = False
@@ -276,7 +299,9 @@ class VoiceLoop:
             start_timeout=follow_up or float(settings.get("listen_start_s")),
             ignore_first=0.0 if before else 0.35,
             before=before, near_level=self._near_level())
-        last_level = 0.0
+        last_level = last_partial = 0.0
+        ahead: _Ahead | None = None
+        self._ahead = None
         while self._running:
             frame = self.mic.read(timeout=0.5)
             if frame is None:
@@ -288,6 +313,8 @@ class VoiceLoop:
                     "level", level=min(1.0, loudness(frame) / 4000.0))
             result = endpointer.feed(frame)
             if result == "timeout" or self._cancel_listen.is_set():
+                if ahead is not None:
+                    ahead.cancelled = True
                 if not follow_up:
                     # Nobody spoke: a soft sound says "I stopped listening".
                     self.player.play(tone(DONE_SOUND), 24000)
@@ -295,11 +322,99 @@ class VoiceLoop:
             if result == "done" or self._talk.is_set():
                 self._talk.clear()
                 break
+            if not endpointer.started:
+                continue
+            if endpointer.silence == 0.0:
+                if ahead is not None:
+                    ahead.cancelled, ahead = True, None       # the user went on talking
+                if settings.get("live_transcript") and now - last_partial > PARTIAL_EVERY:
+                    last_partial = now
+                    self._show_partial(endpointer.audio())
+            elif (ahead is None and endpointer.silence >= AHEAD_AFTER
+                  and endpointer.speech_seconds >= 0.3 and settings.get("think_ahead")):
+                ahead = self._start_ahead(endpointer.audio())
+        self._ahead = ahead
+        self._silence_wait = endpointer.silence
         # Remember how loud the user's voice was, for the next recording.
         level = endpointer.user_level()
         if level:
             self._user_level, self._user_level_at = level, time.time()
         return to_float(endpointer.audio())
+
+    def _show_partial(self, pcm: np.ndarray) -> None:
+        """Show the words so far on the Home screen, while the user is still speaking.
+
+        The laptop's own speech model does this, in the background, and only
+        if the last one has finished. The final text may differ.
+        """
+        if self._partial_busy.is_set() or not hasattr(self.transcriber, "ready"):
+            return
+        self._partial_busy.set()
+
+        def work() -> None:
+            try:
+                heard = self.transcriber.transcribe(
+                    to_float(pcm), understand.hint_words(self.core), local_only=True,
+                    likely=self.core.reply_lang(LAPTOP))
+                if heard[0] and self.core.state == "listening":
+                    self.core.events.publish("partial", text=heard[0], device=LAPTOP)
+            except Exception:
+                pass                       # a live preview must never break the recording
+            finally:
+                self._partial_busy.clear()
+
+        threading.Thread(target=work, daemon=True, name="live-transcript").start()
+
+    def _start_ahead(self, pcm: np.ndarray) -> _Ahead:
+        """The user has paused. Start on what was said so far (see AHEAD_AFTER above).
+
+        Order: voice check, speech to text, then the AI's choice. Nothing is
+        run and nothing is saved here. A voice that does not match stops the
+        work before any speech leaves the laptop.
+        """
+        ahead = _Ahead()
+        core = self.core
+
+        def work() -> None:
+            started = time.time()
+            try:
+                audio = to_float(pcm)
+                security = core.security
+                if security.pin_needed(LAPTOP):
+                    ahead.rejected = True
+                    return
+                if security.voice_check_needed(audio, LAPTOP):
+                    ahead.score = security.voice.score(audio)
+                    if ahead.score < float(core.settings.get("voice_threshold")):
+                        ahead.rejected = True
+                        return
+                if ahead.cancelled:
+                    return
+                ahead.heard = self._hear(audio)
+                text = ahead.heard[0]
+                if text and not ahead.cancelled:
+                    stt = ahead.heard.public() if hasattr(ahead.heard, "public") else None
+                    ahead.thought = core.brain.think_ahead(
+                        text, Source(device=LAPTOP, local=True, heard=stt))
+                    # If the AI's answer is plain words, make the sound of its
+                    # first sentence now too. It is then ready the moment the
+                    # recording ends.
+                    words = core.brain.ahead_text(text, LAPTOP)
+                    if words and not ahead.cancelled and not core.settings.get("silent_mode"):
+                        first: list[str] = []
+                        splitter = language.SentenceSplitter(first.append)
+                        splitter.feed(words)
+                        splitter.flush()
+                        if first:
+                            self.speaker.synth(first[0])
+            except Exception:
+                ahead.heard = None         # the normal path will do the work again
+            finally:
+                ahead.took = time.time() - started
+                ahead.done.set()
+
+        threading.Thread(target=work, daemon=True, name="think-ahead").start()
+        return ahead
 
     def _near_level(self) -> float | None:
         """How loud the user's voice is, if it was heard in the last few minutes.
@@ -330,9 +445,16 @@ class VoiceLoop:
         core.set_state("thinking", LAPTOP)
         started = time.time()
         source = Source(device=LAPTOP, local=True)
+        # Work that was started during the pause (voice score, transcript, AI choice).
+        ahead, self._ahead = self._ahead, None
+        if ahead is not None and not ahead.cancelled:
+            ahead.done.wait(timeout=12)
+        else:
+            ahead = None
 
         # Voice check: a stranger's voice stops here.
-        allowed, score = core.security.voice_allowed(audio, source.device, count=addressed)
+        allowed, score = core.security.voice_allowed(
+            audio, source.device, count=addressed, score=ahead.score if ahead else None)
         if not allowed:
             locked = core.security.pin_needed(source.device)
             core.log.add("voice_check", {"score": round(score, 2)}, "blocked",
@@ -346,7 +468,8 @@ class VoiceLoop:
                                                  else "not_verified"))
             return
 
-        heard = self._hear(audio)
+        checked = time.time()
+        heard = ahead.heard if ahead is not None and ahead.heard is not None else self._hear(audio)
         text = heard[0]
         if not text:
             if addressed:
@@ -363,7 +486,18 @@ class VoiceLoop:
                 return
         core.events.publish("heard", text=text, device=source.device, stt=source.heard)
 
-        timing = {"speech_to_text": round(time.time() - started, 2)}
+        # How long each step took, counted from the moment the recording ended.
+        # (Steps done during the pause show up as almost zero.)
+        early = bool(ahead is not None and ahead.heard is not None)
+        timing = {"wait_for_silence": round(self._silence_wait, 2),
+                  "started_in_pause": early}
+        if early:
+            # Voice check, speech to text and the AI began during the pause.
+            # This is how much longer they needed after the recording ended.
+            timing["early_work"] = round(time.time() - started, 2)
+        else:
+            timing["voice_check"] = round(checked - started, 2)
+            timing["speech_to_text"] = round(time.time() - checked, 2)
         self._barge_hits.clear()
         self._recent.clear()
         reply = self.responder.respond(text, source, self.player.play, timing, started,

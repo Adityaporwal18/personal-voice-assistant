@@ -124,7 +124,7 @@ def test_system_panel_values(core):
 
 def test_a_typed_command_runs_an_action(core):
     reply = browser(core).post("/api/command", json={"text": "open chrome"}).json()
-    assert reply["text"] == "Chrome is open."
+    assert reply["text"] == "Opened Google Chrome."
     assert reply["actions"] == [{"action": "open_app", "status": "done",
                                  "message": "Opened Google Chrome."}]
     assert reply["provider"] == "claude"

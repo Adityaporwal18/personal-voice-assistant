@@ -6,7 +6,7 @@ import re
 import time
 from datetime import datetime, timedelta
 
-from ..scheduler import describe_time
+from ..scheduler import describe_time, describe_time_hi
 from .registry import ActionError, ActionResult, action
 
 GROUP = "Daily use"
@@ -69,7 +69,8 @@ def set_reminder(ctx, text: str, time: str | None = None,
         raise ActionError("When should I remind you?")
     ctx.core.scheduler.add("reminder", due, text)
     return ActionResult(True, f"Reminder set for {describe_time(due)}: {text}.",
-                        {"when": describe_time(due), "text": text})
+                        {"when": describe_time(due), "text": text},
+                        hi=f"रिमाइंडर लगा दिया है, {describe_time_hi(due)}: {text}।")
 
 
 @action("set_alarm", GROUP,
@@ -85,7 +86,8 @@ def set_reminder(ctx, text: str, time: str | None = None,
 def set_alarm(ctx, time: str, label: str | None = None) -> ActionResult:
     due = parse_time(time, roll_forward=True)
     ctx.core.scheduler.add("alarm", due, label or "")
-    return ActionResult(True, f"Alarm set for {describe_time(due)}.", {"when": describe_time(due)})
+    return ActionResult(True, f"Alarm set for {describe_time(due)}.", {"when": describe_time(due)},
+                        hi=f"अलार्म लगा दिया है, {describe_time_hi(due)}।")
 
 
 @action("set_timer", GROUP,
@@ -108,7 +110,9 @@ def set_timer(ctx, minutes: int = 0, seconds: int = 0, label: str | None = None)
     parts = ([count(minutes, "minute")] if minutes else []) + (
         [count(seconds, "second")] if seconds else [])
     spoken = " and ".join(parts)
-    return ActionResult(True, f"Timer started for {spoken}.", {"seconds": total})
+    parts_hi = ([f"{minutes} मिनट"] if minutes else []) + ([f"{seconds} सेकंड"] if seconds else [])
+    return ActionResult(True, f"Timer started for {spoken}.", {"seconds": total},
+                        hi=f"{' '.join(parts_hi)} का टाइमर शुरू कर दिया है।")
 
 
 def _now() -> float:
@@ -152,7 +156,7 @@ def _find_scheduled(ctx, args: dict) -> dict:
         prepare=_find_scheduled, confirm=True)
 def cancel_scheduled(ctx, about: str, _id: int = 0) -> ActionResult:
     ctx.core.scheduler.cancel(_id)
-    return ActionResult(True, f"Cancelled the {about}.")
+    return ActionResult(True, f"Cancelled the {about}.", hi=f"रद्द कर दिया है: {about}।")
 
 
 # --- to-do list ---------------------------------------------------------------------
@@ -210,7 +214,8 @@ def todo(ctx, op: str, item: str | None = None) -> ActionResult:
     db = ctx.core.db
     if op == "add":
         db.execute("INSERT INTO todos (ts, text) VALUES (?, ?)", (_now(), db.cipher.enc(item)))
-        return ActionResult(True, f"Added {item} to the to-do list.")
+        return ActionResult(True, f"Added {item} to the to-do list.",
+                            hi=f"{item} टू-डू लिस्ट में जोड़ दिया है।")
     if op == "list":
         items = [t["text"] for t in _open_todos(ctx)]
         return ActionResult(True, f"{len(items)} open items." if items
@@ -218,10 +223,12 @@ def todo(ctx, op: str, item: str | None = None) -> ActionResult:
     if op == "done":
         match = _match_todo(ctx, item)
         db.execute("UPDATE todos SET done = 1 WHERE id = ?", (match["id"],))
-        return ActionResult(True, f"Marked {match['text']} as done.")
+        return ActionResult(True, f"Marked {match['text']} as done.",
+                            hi=f"{match['text']} को पूरा मान लिया है।")
     if op == "remove":
         match = _match_todo(ctx, item)
         db.execute("DELETE FROM todos WHERE id = ?", (match["id"],))
-        return ActionResult(True, f"Deleted {match['text']} from the to-do list.")
+        return ActionResult(True, f"Deleted {match['text']} from the to-do list.",
+                            hi=f"{match['text']} को लिस्ट से हटा दिया है।")
     db.execute("DELETE FROM todos")
-    return ActionResult(True, "The to-do list is now empty.")
+    return ActionResult(True, "The to-do list is now empty.", hi="टू-डू लिस्ट खाली कर दी है।")

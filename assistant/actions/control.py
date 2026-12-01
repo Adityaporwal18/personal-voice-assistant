@@ -16,7 +16,7 @@ GROUP = "Assistant"
         confirm_free=True)
 def remember_fact(ctx, fact: str) -> ActionResult:
     ctx.core.memory.add_fact(fact)
-    return ActionResult(True, f"Saved: {fact}")
+    return ActionResult(True, f"Okay, I will remember that {fact}.", hi="ठीक है, याद रख लिया है।")
 
 
 def _find_fact(ctx, args: dict) -> dict:
@@ -42,7 +42,7 @@ def forget_fact(ctx, about: str) -> ActionResult:
     for fact in ctx.core.memory.facts():
         if fact["text"] == about:
             ctx.core.memory.delete_fact(fact["id"])
-            return ActionResult(True, "Forgotten.")
+            return ActionResult(True, "Forgotten.", hi="ठीक है, वह बात हटा दी है।")
     raise ActionError("That fact is already gone.")
 
 
@@ -65,7 +65,9 @@ def set_silent_mode(ctx, on: bool) -> ActionResult:
     ctx.core.settings.set("silent_mode", bool(on))
     publish_settings(ctx.core)
     return ActionResult(True, "Silent mode is on. Replies are text only." if on
-                        else "Silent mode is off. Replies are spoken again.")
+                        else "Silent mode is off. Replies are spoken again.",
+                        hi="साइलेंट मोड चालू है। जवाब सिर्फ़ लिखकर मिलेंगे।" if on
+                        else "साइलेंट मोड बंद है। अब मैं फिर से बोलूँगी।")
 
 
 MODE_NAMES = {"auto": "Auto", "paid": "Paid only", "free": "Free only", "offline": "Offline only"}
@@ -82,7 +84,8 @@ def set_ai_mode(ctx, mode: str) -> ActionResult:
     ctx.core.settings.set("ai_mode", mode)
     ctx.core.router.clear_cooldowns()
     publish_settings(ctx.core)
-    return ActionResult(True, f"AI mode is now {MODE_NAMES[mode]}. It stays until you change it.")
+    return ActionResult(True, f"AI mode is now {MODE_NAMES[mode]}. It stays until you change it.",
+                        hi=f"AI मोड अब {MODE_NAMES[mode]} है। जब तक आप बदलेंगे नहीं, यही रहेगा।")
 
 
 @action("set_private_mode", GROUP,
@@ -96,4 +99,6 @@ def set_private_mode(ctx, on: bool) -> ActionResult:
     ctx.core.router.clear_cooldowns()
     publish_settings(ctx.core)
     state = "on. Only the offline AI is used now" if on else "off"
-    return ActionResult(True, f"Private mode is {state}.")
+    return ActionResult(True, f"Private mode is {state}.",
+                        hi="प्राइवेट मोड चालू है। अब सिर्फ़ लैपटॉप वाला AI इस्तेमाल होगा।" if on
+                        else "प्राइवेट मोड बंद है।")

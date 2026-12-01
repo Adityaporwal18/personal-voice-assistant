@@ -154,6 +154,13 @@ function onEvent(event) {
     case "level":
       if (store.serverState === "listening") orb.setLevel(event.level);
       break;
+    case "partial":
+      // The words so far, while the user is still speaking.
+      if (mine(event) && currentState() === "listening") {
+        $("t-heard").textContent = `${event.text} …`;
+        $("t-heard").classList.add("partial");
+      }
+      break;
     case "heard":
       if (mine(event)) beginExchange(event.text);
       break;
@@ -216,6 +223,7 @@ function onEvent(event) {
 
 function beginExchange(heard) {
   $("t-heard").textContent = heard;
+  $("t-heard").classList.remove("partial");
   $("t-understood").hidden = true;
   $("t-reply").textContent = "";
   $("t-reply").classList.add("streaming");
@@ -656,8 +664,12 @@ function detailLine(item) {
   if (item.stt) parts.push(`heard by ${esc(item.stt.engine_label)} (${Math.round(item.stt.confidence * 100)}% sure)`);
   const t = item.timing;
   if (t) {
-    const steps = [["speech_to_text", "speech to text"], ["first_text", "first words"], ["first_sound", "first sound"], ["total", "total"]]
+    // Times are counted from the moment the recording ended.
+    const steps = [["wait_for_silence", "pause that ended it"], ["early_work", "finishing work begun in the pause"], ["voice_check", "voice check"],
+      ["speech_to_text", "speech to text"], ["first_text", "AI first words"],
+      ["first_sound", "first sound"], ["total", "total"]]
       .filter(([key]) => t[key] !== undefined).map(([key, label]) => `${label} ${Number(t[key]).toFixed(1)} s`);
+    if (t.after_speech !== undefined) steps.push(`first sound ${Number(t.after_speech).toFixed(1)} s after you stopped speaking`);
     if (steps.length) parts.push(steps.join(" · "));
   }
   return parts.length ? `<div class="detail">${parts.join(" · ")}</div>` : "";
@@ -1037,7 +1049,8 @@ $("pin-form").addEventListener("submit", async (event) => {
 
 // Settings that are a plain on/off switch: the input is called "set-<key>".
 const SWITCHES = ["wake_enabled", "phone_access", "voice_lock", "face_unlock", "private_mode",
-  "silent_mode", "barge_in", "echo_cancellation", "noise_suppression", "auto_gain", "cloud_stt"];
+  "silent_mode", "barge_in", "echo_cancellation", "noise_suppression", "auto_gain", "cloud_stt",
+  "think_ahead", "live_transcript"];
 
 const MODE_HINTS = {
   auto: "Claude answers first. If it fails, Gemini, then Groq, then the offline model take over.",

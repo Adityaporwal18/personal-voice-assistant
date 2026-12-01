@@ -8,8 +8,11 @@ work and the problem is shown in the app.
 from __future__ import annotations
 
 import threading
+import time
 
 from .audio.respond import Responder
+
+KEEP_WARM_SECONDS = 240
 
 
 class Runtime:
@@ -25,6 +28,8 @@ class Runtime:
         self.responder = Responder(core, None)
         self.problems: dict[str, str] = {}
         self.loaded = threading.Event()
+        self.warm = False          # True once every model has run once
+        self.warm_seconds = 0.0
 
     def start(self, voice: bool = True) -> None:
         threading.Thread(target=self._load, args=(voice,), daemon=True, name="runtime").start()
@@ -135,11 +140,79 @@ class Runtime:
 
         self.loaded.set()
         core.events.publish("status", **self.status())
+        self.warm_up()
+        core.events.publish("status", **self.status())
+        threading.Thread(target=self._keep_warm, daemon=True, name="keep-warm").start()
+
+    def warm_up(self) -> None:
+        """Run every model once, so the first real command is not the slow one.
+
+        A model that was only loaded is still slow on its first use: the
+        voice model has to load its sound rules for each language, and the
+        offline AI model has to be read into memory.
+        """
+        import numpy as np
+
+        started = time.time()
+        if self.speaker is not None and self.speaker.ready():
+            for sentence in ("Ready.", "ठीक है।"):      # the English and the Hindi voice
+                self._quietly(lambda s=sentence: self.speaker.synth(s))
+        if self.transcriber is not None and self.transcriber.ready():
+            self._quietly(lambda: self.transcriber.transcribe(
+                np.full(16000, 0.01, dtype=np.float32), "", local_only=True))
+        voice = self.core.security.voice
+        if voice is not None and voice.enrolled():
+            self._quietly(lambda: voice.embed(np.random.default_rng(0).normal(
+                0, 0.05, 16000).astype(np.float32)))
+        if self.offline_first():
+            ollama = self.core.router.providers.get("ollama")
+            if ollama is not None and hasattr(ollama, "preload"):
+                self._quietly(ollama.preload)
+        self.warm = True
+        self.warm_seconds = round(time.time() - started, 1)
+
+    def offline_first(self) -> bool:
+        """True when the offline AI model is the one that will answer.
+
+        Only then is it read into memory at the start. On a laptop with 8 GB
+        RAM it would otherwise take about 2 GB away from everything else,
+        while Claude or Gemini answer anyway. As a backup it loads on first use.
+        """
+        router = self.core.router
+        chain = [p for p in router.chain() if p.configured()]
+        return bool(chain) and chain[0].local
+
+    @staticmethod
+    def _quietly(work) -> None:
+        try:
+            work()
+        except Exception:
+            pass          # warming up is a help, never a reason to fail
+
+    def _keep_warm(self) -> None:
+        """Every few minutes, touch the models so the system does not put them to sleep."""
+        import numpy as np
+
+        while True:
+            time.sleep(KEEP_WARM_SECONDS)
+            if self.core.state != "idle":
+                continue                      # a command is running: they are warm
+            if self.transcriber is not None and self.transcriber.ready():
+                self._quietly(lambda: self.transcriber.transcribe(
+                    np.full(8000, 0.01, dtype=np.float32), "", local_only=True))
+            if self.speaker is not None and self.speaker.ready():
+                self._quietly(lambda: self.speaker.synth("ok"))
+            if self.offline_first():
+                ollama = self.core.router.providers.get("ollama")
+                if ollama is not None and hasattr(ollama, "preload"):
+                    self._quietly(ollama.preload)
 
     def status(self) -> dict:
         """What is ready, for the app."""
         return {
             "loading": not self.loaded.is_set(),
+            "warm": self.warm,
+            "warm_seconds": self.warm_seconds,
             "voice": bool(self.speaker and self.speaker.ready()),
             "speech": bool(self.transcriber and self.transcriber.ready()),
             "wake": bool(self.wake and self.wake.ready()),

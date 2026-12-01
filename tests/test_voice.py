@@ -184,11 +184,11 @@ def test_a_spoken_command_runs_and_is_spoken_back(data_dir, monkeypatch, tmp_pat
     loop._handle(np.zeros(16000, dtype=np.float32))
 
     assert laptop.did("open_app") == [("open_app", "Google Chrome")]
-    assert loop.speaker.said == ["Chrome is open."]
+    assert loop.speaker.said == ["Opened Google Chrome."]
     kinds = [e["type"] for e in events]
     assert kinds.index("heard") < kinds.index("action") < kinds.index("reply")
     reply = next(e for e in events if e["type"] == "reply")
-    assert reply["text"] == "Chrome is open." and reply["provider"] == "claude"
+    assert reply["text"] == "Opened Google Chrome." and reply["provider"] == "claude"
     assert {"speech_to_text", "first_sound", "total"} <= set(reply["timing"])
 
 

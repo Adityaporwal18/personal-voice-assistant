@@ -24,6 +24,7 @@ class Outcome:
     data: object = None
     speak: str | None = None
     ui: dict | None = None
+    hi: str | None = None        # the message as a ready Hindi sentence, if the action has one
 
     def public(self) -> dict:
         return {"action": self.action, "status": self.status, "message": self.message}

@@ -130,4 +130,5 @@ class Gate:
 
         status = "done" if result.ok else "failed"
         log.add(act.name, args, status, result.message, provider, source.device)
-        return Outcome(act.name, status, result.message, result.data, result.speak, result.ui)
+        return Outcome(act.name, status, result.message, result.data, result.speak, result.ui,
+                       result.hi)

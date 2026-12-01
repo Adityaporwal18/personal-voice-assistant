@@ -240,8 +240,38 @@ def test_offline_mode_skips_the_rephrasing_step_for_plain_actions(data_dir, lapt
     assert providers["ollama"].count("pick_action") == 1
     assert providers["ollama"].count("answer") == 0
 
-    # An action that returns information still gets a proper spoken answer.
-    core, providers = make_core(data_dir, mode="offline", decide=call("battery_status"),
-                                reply="Battery is at 80 percent.")
-    reply = core.brain.handle("battery?")
-    assert providers["ollama"].count("answer") == 1 and reply.text == "Battery is at 80 percent."
+    # An action that returns a list of things still gets a proper spoken answer.
+    core, providers = make_core(data_dir, mode="offline", decide=call("news_headlines"),
+                                reply="Here are the headlines.")
+    fake_web(monkeypatch, {"news.google.com": NEWS_FEED})
+    reply = core.brain.handle("news?")
+    assert providers["ollama"].count("answer") == 1 and reply.text == "Here are the headlines."
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("said, decision, english, hindi", [
+    ("open chrome", ("open_app", {"app": "chrome"}), "Opened Google Chrome.", "Google Chrome खोल दिया है।"),
+    ("volume 40", ("set_volume", {"level": 40}), "Volume set to 40 percent.", "आवाज़ 40 प्रतिशत कर दी है।"),
+    ("battery", ("battery_status", {}), "Battery is at 80 percent, charging.",
+     "बैटरी 80 प्रतिशत है, चार्ज हो रही है।"),
+    ("timer", ("set_timer", {"minutes": 5}), "Timer started for 5 minutes.",
+     "5 मिनट का टाइमर शुरू कर दिया है।"),
+    ("gmail", ("open_site", {"site": "Gmail"}), "Opened Gmail.", "Gmail खोल दिया है।"),
+])
+def test_a_plain_action_is_answered_at_once_in_the_users_language(
+        data_dir, laptop, mode, said, decision, english, hindi):
+    """No second AI call: the action's own sentence is spoken, in English or in Hindi."""
+    name, args = decision
+    for words, expected in ((said, english), (said + " कर दो", hindi)):
+        core, providers = make_core(data_dir, mode=mode, decide=call(name, **args))
+        reply = core.brain.handle(words)
+        assert reply.text == expected
+        assert all(p.count("answer") == 0 for p in providers.values())
+        assert reply.lang == ("hi" if expected == hindi else "en")
+
+
+def test_a_failed_action_is_still_explained_by_the_ai(data_dir, laptop):
+    core, providers = make_core(data_dir, decide=call("open_app", app="photoshop"),
+                                reply="Photoshop is not installed.")
+    reply = core.brain.handle("open photoshop")
+    assert providers["claude"].count("answer") == 1 and reply.text == "Photoshop is not installed."

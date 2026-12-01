@@ -115,6 +115,11 @@ class Responder:
             core.events.publish("stopped", device=source.device)
         elif reply is not None:
             timing["total"] = round(time.time() - started, 2)
+            if "wait_for_silence" in timing and "first_sound" in timing:
+                # What the user feels: from their last word to the first sound.
+                timing["after_speech"] = round(timing["wait_for_silence"] + timing["first_sound"], 2)
+            # Kept with the reply, for the Activity screen.
+            core.memory.set_meta(reply.turn_id, {"timing": timing})
             core.events.publish("reply", **reply.public(), device=source.device,
                                 heard=text, timing=timing, stopped=stopped)
         core.set_state("idle", source.device)
