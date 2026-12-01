@@ -206,7 +206,24 @@ def test_silence_after_the_wake_phrase_goes_back_to_idle(data_dir):
     core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(110)), player=player)
     assert loop._record() is None
     time.sleep(0.05)
+    assert len(player.played) == 1               # the wake sound, and nothing after it
+
+
+def test_the_idle_sound_plays_only_when_switched_on(data_dir):
+    player = FakePlayer()
+    core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(110)), player=player)
+    core.settings.set("sound_idle", True)
+    assert loop._record() is None
+    time.sleep(0.05)
     assert len(player.played) == 2               # the wake sound, then the soft "I stopped" sound
+
+    player = FakePlayer()
+    core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(110)), player=player)
+    core.settings.set("sound_wake", False)
+    core.settings.set("sound_idle", False)
+    assert loop._record() is None
+    time.sleep(0.05)
+    assert player.played == []                   # both sounds off: silence
 
 
 # --- the three waiting times -----------------------------------------------------------
@@ -736,7 +753,7 @@ def test_a_quieter_user_is_still_heard():
 
 def test_a_far_voice_does_not_start_a_recording_when_the_users_level_is_known():
     endpointer = Endpointer(SpeechEverywhere(), start_timeout=2.0, near_level=4000.0)
-    results = [endpointer.feed(f) for f in voice(900, 30)]      # only the video
+    results = [endpointer.feed(f) for f in voice(900, 30) + quiet(10)]      # only the video
     assert "speech" not in results and results[-1] == "timeout"
 
 

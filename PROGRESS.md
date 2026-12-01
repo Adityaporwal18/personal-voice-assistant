@@ -114,3 +114,19 @@ The target of 2.5 s is met with Claude and not in the other two modes.
 The finished app was started on a throwaway data folder with the microphone muted and silent mode on. All models were loaded and warm 11 s after start. In Chrome: the five screens, the health tests, the routine editor, typed commands in English and Hinglish answered by Claude, the Activity screen with stage times, and the Quit button. This run found a broken script in the web app (the page stayed on "Starting" since A5), which is fixed and now covered by two tests.
 
 Tests: 745 pass, 7 of them with the real models (Whisper, Kokoro, Vosk, Silero, SpeechBrain, OpenCV, and a real Control+C).
+
+## Second improvement run
+
+### 1. Voice breaks and the beep: fixed
+
+Measured with `scripts/long_reply_check.py` (real voice model, speaker code, echo canceller and voice loop; the sound card plays almost silently and the microphone is a made-up room echo):
+
+| | Before | After |
+| --- | --- | --- |
+| One reply of about a minute: silences over 0.3 s inside the reply | 10 (0.4 to 2.0 s) | 0 |
+| The same reply: times the sound card ran empty | about 16 in 80 s | 0 |
+| The same reply: cut off by its own voice | yes, near the end | no (it played all 79 s) |
+| Chat of 10 turns: silences over 0.3 s inside a reply | 9 of 10 replies | 0 |
+| Beeps other than the wake sound | follows every false cut | 0 |
+
+A person speaking over the reply still stops it: a full sentence after about 1 second, a stop word in about 9 tries of 10. Tests: `tests/test_long_reply.py` plays a 60 second reply with the real voice model into a pretend sound card and fails on a silence over 0.3 s or on any beep.

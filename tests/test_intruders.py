@@ -79,7 +79,11 @@ def test_photo_and_sound_are_encrypted_on_disk(data_dir):
     assert [f.suffix for f in files] == [".photo", ".sound"]
     for file in files:
         raw = file.read_bytes()
-        assert b"RIFF" not in raw and b"\xff\xd8" not in raw and raw.startswith(b"gAAAA")
+        # Encrypted text starts with "gAAAA" and is made of letters and digits only, so
+        # it cannot hold a sound file or a picture as it is. (Looking for the letters
+        # "RIFF" anywhere in it fails by chance now and then: they are valid letters.)
+        assert raw.startswith(b"gAAAA") and b"\xff\xd8" not in raw and b"WAVEfmt" not in raw
+        assert not raw.startswith(b"RIFF")
     assert core.intruders.photo(alert["id"]) == picture()[:0] or len(core.intruders.photo(alert["id"])) > 500
 
 

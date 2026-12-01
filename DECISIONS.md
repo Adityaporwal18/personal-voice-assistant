@@ -198,3 +198,21 @@ One line for each choice the plan left open. The plan is `full-project.md`; sect
 - A stop that comes while the models are still loading now also stops the loader. Before, the loader went on and started the offline AI server after the stop, and that server was left running.
 - The page in the browser cannot be closed by the app. When the assistant stops, the page now shows "Not running" within a few seconds, and it connects again by itself when the assistant is started.
 - The speakers are now released after 30 seconds of silence (before: 4), because every closing of a sound stream carries the small risk of the hang described above.
+
+## Fix: the voice broke in long replies, and a beep was heard
+
+Reproduced first, without the live microphone: `scripts/long_reply_check.py` runs the real voice model, speech queue, speaker code, echo canceller, voice detector and voice loop. The sound card plays almost silently, and the "microphone" is a made-up room echo of what is played.
+
+What was found, and what was done:
+
+- Cause 1, the breaks: each sentence was only made after the one before it had finished playing. Making a sentence takes 0.4 to 2 seconds, so that silence came after almost every sentence (10 of them in a 60 second reply). Now one worker makes the sound ahead of the voice and another plays it, as one stream. A long sentence that could not be ready in time is cut at a comma (if it has none: before a joining word such as "and") and made in two parts.
+- Cause 2, tiny breaks: with the sound card's smallest buffer (0.04 s) the card ran empty about 16 times in 80 seconds while the laptop was busy. The buffer is now the card's own "high" setting (0.06 s here): 0 times in 80 seconds. After "stop" the voice may go on for up to 0.06 s.
+- Cause 3, the cut and the beep: a little of the assistant's own voice passed the echo canceller and was taken for the user speaking. The reply was cut. The recording that followed had no words in it, and the "nobody spoke" sound was played. Three changes:
+  - Interrupting now needs about 0.4 seconds of clear speech (five of six pieces at 0.85 or more, before: three of four at 0.75).
+  - If the recording after an interruption has no words, or only the assistant's own words, the reply is carried on from the sentence that was cut. This happens once per reply.
+  - The "nobody spoke" sound is off unless switched on in Settings. The wake sound has its own switch (on).
+- A lone "stop" is shorter than 0.4 seconds, so it gets its own check: when a short, loud bit of speech ends while the assistant speaks, the speech model on the laptop reads the last second. If it is a stop word, or one word that sounds almost like one ("zdob" for "stop" is what the model often writes there), the reply stops. Measured with computer-made voices over a made-up room echo, 12 tries each: "stop" 11, "chup" 12, "bas" 12, "quiet" 10, "ruk jao" 12. With the 0.4 second rule alone, "stop" was 5 of 12.
+- Timers: the waiting times now start only after the last sound has left the speakers. While the assistant speaks for another reason (the reply to a typed command, a reminder), the waiting time stands still and that voice is not recorded as a command. The waiting time does not run out in the middle of somebody's words: if any voice was heard in the last 0.6 s it waits on, for at most 6 more seconds.
+- Long history was not a cause: what is sent to the AI was already limited, and memory use did not grow over 10 turns. As asked, the last 12 turns are still sent word for word, and older turns of the same conversation are now folded into a summary of at most 80 words (written by the AI service in use, after two or more exchanges have dropped out). The offline model is not asked for summaries, so a long chat does not slow the laptop: it gets a plain line per older turn instead.
+- Found on the way: an answer fetched during your pause was only spoken once it was complete, so a long answer started seconds late. It is now handed over while it is still being written.
+- Not done: the speakers are no longer closed on "stop" (closing can hang inside macOS, see above). They close after 30 seconds of silence, as before.

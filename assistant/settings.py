@@ -36,6 +36,11 @@ DEFAULTS: dict[str, object] = {
     "silent_mode": False,
     # Stop talking at once when the user starts to speak.
     "barge_in": True,
+    # Short sounds on the laptop. The wake sound says "I am listening". The
+    # idle sound said "I stopped listening, nobody spoke"; it is off unless
+    # the user wants it, because a sound out of nowhere is confusing.
+    "sound_wake": True,
+    "sound_idle": False,
     # Cleaning of the microphone sound (see audio/frontend.py).
     "echo_cancellation": True,
     # Waiting times of the microphone, in seconds.

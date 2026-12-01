@@ -254,6 +254,75 @@ def is_stop_command(text: str, name: str = "") -> bool:
     return bool(words) and len(words) <= 4 and " ".join(words) in STOP_PHRASES
 
 
+_SOFTER = str.maketrans({"z": "s", "d": "t", "b": "p", "g": "k", "v": "f"})
+
+
+def _rough_sound(word: str) -> str:
+    """A word as it sounds through a bad line: "zdob" and "stop" come out the same."""
+    word = re.sub(r"[^a-z]", "", romanize(word).lower())
+    word = word.replace("j", "ch").replace("oo", "u").replace("ee", "i").replace("aa", "a")
+    return re.sub(r"(.)\1+", r"\1", word.translate(_SOFTER))
+
+
+def _one_letter_apart(a: str, b: str) -> bool:
+    """True when two words differ by at most one letter (changed, added or left out)."""
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) > len(b):
+        a, b = b, a
+    for index in range(len(b)):
+        if len(a) == len(b):
+            if a[:index] + a[index + 1:] == b[:index] + b[index + 1:]:
+                return True
+        elif a == b[:index] + b[index + 1:]:
+            return True
+    return False
+
+
+_STOP_SOUNDS = {_rough_sound(phrase) for phrase in STOP_PHRASES if " " not in phrase}
+
+
+def sounds_like_stop(text: str, name: str = "") -> bool:
+    """True for a stop command, and for one word that sounds almost like a stop word.
+
+    Only used for a short word said while the assistant is speaking. The
+    microphone sound is then mixed with what is left of the assistant's own
+    voice, and the speech model often writes "zdob" or "znob" for "stop" and
+    "jub" for "chup" (measured). A word of three letters must match exactly;
+    a longer one may be one letter off.
+    """
+    if is_stop_command(text, name):
+        return True
+    skip = POLITE_WORDS | set(name.lower().split())
+    words = [w for w in plain_words(text) if w not in skip]
+    if len(words) != 1:
+        return False
+    heard = _rough_sound(words[0])
+    if len(heard) < 3:
+        return False
+    return any(heard == stop or (len(stop) >= 4 and _one_letter_apart(heard, stop))
+               for stop in _STOP_SOUNDS)
+
+
+def own_words(heard: str, spoken: str) -> bool:
+    """True when what the microphone heard is only what the assistant itself was saying.
+
+    When a little of the assistant's own voice gets past the echo canceller
+    and is taken for an interruption, speech to text writes down the
+    assistant's own sentence (or a piece of it). That is not a command.
+    One or two words are never judged this way: "stop" may well be a word
+    of the sentence that was being spoken.
+    """
+    words = [w for w in plain_words(romanize(heard).lower()) if len(w) > 1]
+    if len(words) < 3:
+        return False
+    said = set(plain_words(romanize(spoken).lower()))
+    same = sum(1 for word in words if word in said)
+    return same / len(words) >= 0.7
+
+
 # --- silent mode ---------------------------------------------------------------
 
 # The edges are "(?<!\S)" and "(?!\S)" (start or end of a word), because the

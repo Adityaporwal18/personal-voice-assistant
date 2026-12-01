@@ -165,30 +165,48 @@ class Player:
 
     Every small piece is also shown to the echo canceller just before it
     plays, so the microphone can ignore the assistant's own voice. The
-    speakers stay open between the sentences of one reply: the echo canceller
-    works best when the path from speaker to microphone does not change.
+    speakers stay open for the whole conversation, as one stream of sound:
+    opening and closing them between sentences is heard as a click, and the
+    echo canceller works best when the path from speaker to microphone does
+    not change.
+
+    "open_stream" is only for tests: a function that returns a pretend sound
+    card, so that a test can measure what would have been heard.
     """
 
     RATE = 24000             # the voice model's sample rate
     PIECE = RATE // 100      # 10 ms
     CLOSE_AFTER = 30.0       # seconds of silence before the speakers are released
+    # How much sound the sound card holds ahead: its own "high" setting, which
+    # is 0.06 seconds on this laptop. With "low" (0.04 s) the card ran empty
+    # about once every five seconds while the laptop was busy making the next
+    # sentence, and each time was a tiny break in the voice. With "high" that
+    # did not happen once in an 80 second reply. The price: after "stop", the
+    # voice goes on for at most that long.
+    LATENCY = "high"
 
-    def __init__(self, frontend=None):
+    def __init__(self, frontend=None, open_stream=None):
         self.frontend = frontend
+        self._open_stream = open_stream
+        self.underruns = 0                   # times the sound card ran out of sound mid-piece
         self._stop = threading.Event()
         self._lock = threading.Lock()        # one sound at a time
         self._stream = None
         self._idle_since = 0.0
         self._closer: threading.Thread | None = None
         self.playing = False
+        self.voice_playing = False           # True while speech (not a short beep) is playing
         self.stuck = 0                       # how many times closing the speakers hung
 
     def _open(self):
-        import sounddevice as sd
-
         if self._stream is None:
-            self._stream = sd.OutputStream(samplerate=self.RATE, channels=1, dtype="float32",
-                                           latency="low")
+            if self._open_stream is not None:
+                self._stream = self._open_stream()
+            else:
+                import sounddevice as sd
+
+                self._stream = sd.OutputStream(samplerate=self.RATE, channels=1,
+                                               dtype="float32", latency=self.LATENCY)
             self._stream.start()
         if self._closer is None or not self._closer.is_alive():
             self._closer = threading.Thread(target=self._close_when_idle, daemon=True,
@@ -211,8 +229,12 @@ class Player:
         if stream is not None and not close_safely(stream):
             self.stuck += 1
 
-    def play(self, samples: np.ndarray, rate: int) -> bool:
-        """Play and wait until done. Returns False if it was stopped early."""
+    def play(self, samples: np.ndarray, rate: int, voice: bool = True) -> bool:
+        """Play and wait until done. Returns False if it was stopped early.
+
+        voice: False for the short beeps, so that the listening code can tell
+        "the assistant is talking" from "a beep is playing".
+        """
         samples = np.asarray(samples, dtype=np.float32).reshape(-1)
         if rate != self.RATE:
             samples = resample(samples, rate, self.RATE)
@@ -220,11 +242,15 @@ class Player:
         self._stop.clear()
         with self._lock:
             self.playing = True
+            self.voice_playing = voice
             try:
                 stream = self._open()
                 for start in range(0, len(samples), self.PIECE):
                     if self._stop.is_set():
-                        self._close()        # drops what is still waiting in the speakers
+                        # Nothing more is written. The speakers hold only a few
+                        # hundredths of a second, so the voice stops at once.
+                        # (They are not closed here: closing can hang inside
+                        # macOS, and opening them again costs time.)
                         return False
                     chunk = samples[start:start + self.PIECE]
                     frontend = self.frontend
@@ -233,14 +259,28 @@ class Player:
                             frontend.played(chunk, self.RATE)
                         except Exception:
                             self.frontend = None
-                    stream.write(chunk)
+                    if stream.write(chunk) and start:
+                        self.underruns += 1
             finally:
-                self.playing = False
+                self.playing = self.voice_playing = False
                 self._idle_since = time.time()
         return True
 
     def stop(self) -> None:
         self._stop.set()
+
+    def settle(self) -> None:
+        """Wait until the last sound has really left the speakers.
+
+        play() returns when the sound card has taken the last piece, which is
+        a moment before it is heard. The waiting times that follow a reply
+        must not start before the reply is over.
+        """
+        try:
+            wait = float(self._stream.latency) if self._stream is not None else 0.0
+        except Exception:
+            wait = 0.0
+        time.sleep(min(0.5, max(0.0, wait)) + 0.03)
 
     def close(self) -> None:
         """Stop and release the speakers (used when the app shuts down)."""

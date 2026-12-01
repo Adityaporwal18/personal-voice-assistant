@@ -22,6 +22,10 @@ class Responder:
         self._stop = threading.Event()
         self.on_stop = []          # extra things to do on stop, such as silencing the speakers
         self.was_stopped = False   # True when the last reply was cut off by the user
+        # After a reply was cut off: the sentences that were not spoken to
+        # their end, and the words that were being spoken at that moment.
+        self.unsaid = ""
+        self.cut_words = ""
 
     def stop(self) -> None:
         """Cut the current reply off mid-sentence."""
@@ -43,17 +47,19 @@ class Responder:
         self._stop.clear()
         core.set_state("thinking", source.device)
 
-        def play_and_time(samples, rate) -> None:
+        def play_and_time(samples, rate):
             if "first_sound" not in timing:
                 timing["first_sound"] = round(time.time() - started, 2)
             core.set_state("speaking", source.device)
-            if play:
-                play(samples, rate)
+            return play(samples, rate) if play else None
+
+        sentences: list[str] = []      # every sentence given to the voice, in order
 
         def say(sentence: str) -> None:
             # In silent mode nothing is spoken. This is checked for every
             # sentence, so "you can talk" is itself answered aloud.
             if not core.settings.get("silent_mode"):
+                sentences.append(sentence)
                 speech.say(sentence)
 
         speech = SpeechQueue(self.speaker, play_and_time) if play and self.speaker else None
@@ -63,6 +69,11 @@ class Responder:
 
         def on_text(piece: str) -> None:
             if cancelled.is_set():
+                # Cut off. The text is still collected (not spoken, not shown
+                # again), so the reply can be carried on if the interruption
+                # turns out to be nothing.
+                if splitter:
+                    splitter.feed(piece)
                 return
             if "first_text" not in timing:
                 timing["first_text"] = round(time.time() - started, 2)
@@ -74,6 +85,7 @@ class Responder:
             if splitter:
                 splitter.reset()
                 speech.forget_waiting()
+                sentences.clear()
             core.events.publish("reply_reset", device=source.device)
 
         def work() -> None:
@@ -115,6 +127,15 @@ class Responder:
         worker.join()
         if speech:
             speech.wait()
+            if speech.pieces > 1:
+                # The longest silence between two pieces of the voice. Shown on
+                # the Activity screen: above 0.3 seconds it is heard as a break.
+                timing["longest_pause"] = round(speech.longest_pause, 2)
+            done = speech.sentences_done
+            self.unsaid = " ".join(sentences[done:]) if stopped else ""
+            self.cut_words = " ".join(sentences[max(0, done - 1):done + 1]) if stopped else ""
+        else:
+            self.unsaid = self.cut_words = ""
 
         reply = result.get("reply")
         if reply is not None and reply.stopped:
@@ -131,3 +152,40 @@ class Responder:
                                 heard=text, timing=timing, stopped=stopped)
         core.set_state("idle", source.device)
         return reply
+
+    def say(self, text: str, source: Source, play, poll=None) -> bool:
+        """Speak a text that is already written. Returns False when it was cut off.
+
+        Used to carry on with a reply after an interruption that turned out
+        to be nothing (a cough, a noise, or the assistant's own voice).
+        """
+        core = self.core
+        self._stop.clear()
+        self.unsaid = self.cut_words = ""
+        if not play or not self.speaker or core.settings.get("silent_mode"):
+            return True
+
+        def play_here(samples, rate):
+            core.set_state("speaking", source.device)
+            return play(samples, rate)
+
+        speech = SpeechQueue(self.speaker, play_here)
+        splitter = language.SentenceSplitter(speech.say)
+        splitter.feed(text)
+        splitter.flush()
+        speech.close()
+        while speech.busy():
+            if self._stop.is_set():
+                break
+            if poll:
+                if poll():
+                    self.stop()
+            else:
+                time.sleep(0.03)
+        stopped = self.was_stopped = self._stop.is_set()
+        if stopped:
+            speech.cancel()
+            core.events.publish("stopped", device=source.device)
+        speech.wait()
+        core.set_state("idle", source.device)
+        return not stopped

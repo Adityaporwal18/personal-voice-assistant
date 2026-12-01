@@ -282,7 +282,7 @@ class Runtime:
 
             # A falling sound for "off", a rising one for "on".
             threading.Thread(target=play, args=(tone(DONE_SOUND if muted else WAKE_SOUND), 24000),
-                             daemon=True, name="mute-sound").start()
+                             kwargs={"voice": False}, daemon=True, name="mute-sound").start()
         return bool(muted)
 
     def new_frontend(self):

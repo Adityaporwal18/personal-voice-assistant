@@ -627,3 +627,5 @@ table.log td.status-done { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+.detail .warn { color: var(--warn, #f0b35a); font-weight: 600; }

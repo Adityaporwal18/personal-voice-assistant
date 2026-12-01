@@ -48,6 +48,7 @@ MEANT_TAIL = re.compile(r"\s+(tha|thi|hai|था|थी|है)$", re.IGNORECASE
 PENDING_SECONDS = 45     # how long a "yes or no" question stays open
 MAX_ACTIONS = 3          # most actions accepted from one command
 LOW_CONFIDENCE = 0.45    # below this, speech to text was probably wrong
+SUMMARISE_AFTER = 4      # older turns waiting before the summary is written again
 
 # Two extra tools that are not laptop actions. They are handled here in the
 # brain and never reach the safety gate.
@@ -135,6 +136,60 @@ class _Hold:
         return self._decided and not self.holding
 
 
+class _Live:
+    """An AI answer that is being fetched during the user's pause.
+
+    The text is kept piece by piece as it arrives. When the command turns out
+    to be finished, follow() hands over what is there and then the rest as it
+    comes. So a long answer starts to be spoken while it is still being
+    written, exactly as when it is asked for in the normal way. (Before, the
+    whole answer had to be there first: a 60 second reply started seconds late.)
+    """
+
+    def __init__(self, text: str, device: str, lang: str):
+        self.text, self.device, self.lang = text, device, lang
+        self.at = time.time()
+        self.decision: Decision | None = None
+        self.provider = ""
+        self.finished = False
+        self._events: list[tuple[str, str]] = []      # ("text", piece) or ("reset", "")
+        self._changed = threading.Condition()
+
+    def on_text(self, piece: str) -> None:
+        with self._changed:
+            self._events.append(("text", piece))
+            self._changed.notify_all()
+
+    def on_reset(self) -> None:
+        with self._changed:
+            self._events.append(("reset", ""))
+            self._changed.notify_all()
+
+    def finish(self, decision: Decision | None, provider: str) -> None:
+        with self._changed:
+            self.decision, self.provider, self.finished = decision, provider, True
+            self._changed.notify_all()
+
+    def follow(self, on_text, on_reset, timeout: float = 90.0) -> tuple[Decision | None, str]:
+        """Pass on everything written so far, then the rest as it arrives."""
+        sent = 0
+        deadline = time.time() + timeout
+        while True:
+            with self._changed:
+                while sent >= len(self._events) and not self.finished and time.time() < deadline:
+                    self._changed.wait(0.2)
+                new = self._events[sent:]
+                sent = len(self._events)
+                over = self.finished or time.time() >= deadline
+            for kind, piece in new:
+                if kind == "text" and on_text:
+                    on_text(piece)
+                elif kind == "reset" and on_reset:
+                    on_reset()
+            if over and not new:
+                return (self.decision, self.provider) if self.finished else (None, "")
+
+
 class Brain:
     def __init__(self, core):
         self.core = core
@@ -143,8 +198,9 @@ class Brain:
         self._last_said: dict[str, str] = {}  # the last command of each device, as heard
         # An AI answer asked for during the user's pause, kept for the moment
         # the command is confirmed as finished.
-        self._ahead: dict | None = None
+        self._ahead: _Live | None = None
         self._ahead_lock = threading.Lock()
+        self._tidying = threading.Lock()     # one summary at a time
 
     # --- public --------------------------------------------------------------
 
@@ -193,7 +249,17 @@ class Brain:
             memory.add_turn("user", heard, device=source.device, meta=meta or None, ts=began)
             reply.turn_id = memory.add_turn("assistant", reply.text, reply.provider,
                                             source.device)
+            exchanges = int(self.core.settings.get("memory_turns"))
+            if exchanges > 0 and len(memory.not_summarised(exchanges)) >= SUMMARISE_AFTER:
+                threading.Thread(target=self._tidy_quietly, daemon=True,
+                                 name="conversation-summary").start()
             return reply
+
+    def _tidy_quietly(self) -> None:
+        try:
+            self.tidy_memory()
+        except Exception:
+            pass          # the summary is a help, never a reason to fail
 
     def think_ahead(self, text: str, source: Source) -> bool:
         """Ask the AI about a command that is probably finished (the user paused).
@@ -203,9 +269,18 @@ class Brain:
         user goes on talking, the answer is simply not used. Returns True
         when an answer was fetched.
         """
+        live = self.begin_ahead(text, source)
+        return self.run_ahead(live) if live is not None else False
+
+    def begin_ahead(self, text: str, source: Source) -> _Live | None:
+        """Step 1 of think_ahead: decide whether to ask, and note that an answer is on its way.
+
+        Quick. After this, handle() for the same words will wait for that
+        answer instead of asking a second time.
+        """
         text = " ".join(str(text).split())
         if not text or not self.core.settings.get("think_ahead") or self._pending is not None:
-            return False
+            return None
         name = self.core.settings.name
         silent = bool(self.core.settings.get("silent_mode"))
         if (language.is_stop_command(text, name) or MEANT.match(text)
@@ -213,25 +288,36 @@ class Brain:
                 or MODE_PHRASE.search(" ".join(language.plain_words(text)))
                 or PRIVATE_PHRASE.search(" ".join(language.plain_words(text)))
                 or self._routine_name(text)):
-            return False              # a rule in code answers these at once anyway
+            return None               # a rule in code answers these at once anyway
+        live = _Live(understand.improve(self.core, text), source.device, language.detect(text))
         with self._ahead_lock:
-            understood = understand.improve(self.core, text)
-            system, messages = self._prompt(understood)
-            try:
-                decision, provider = self._decide(system, messages, language.detect(text),
-                                                  None, None)
-            except NoProviderError:
-                return False
-            self._ahead = {"text": understood, "device": source.device, "decision": decision,
-                           "provider": provider, "at": time.time()}
-        return True
+            self._ahead = live
+        return live
+
+    def run_ahead(self, live: _Live) -> bool:
+        """Step 2 of think_ahead: ask the AI. The text is kept as it arrives."""
+        decision, provider = None, ""
+        try:
+            system, messages = self._prompt(live.text)
+            decision, provider = self._decide(system, messages, live.lang,
+                                              live.on_text, live.on_reset)
+        except NoProviderError:
+            pass
+        finally:
+            live.finish(decision, provider)
+            if decision is None:
+                with self._ahead_lock:
+                    if self._ahead is live:
+                        self._ahead = None
+        return decision is not None
 
     def ahead_text(self, text: str, device: str) -> str:
-        """The plain-words answer fetched during the pause, if there is one."""
-        ahead = self._ahead
-        if ahead and ahead["device"] == device and not ahead["decision"].calls \
-                and not ahead["decision"].failed and not ahead["decision"].hard:
-            return ahead["decision"].text
+        """The plain-words answer fetched during the pause, if it is complete."""
+        live = self._ahead
+        if (live is not None and live.finished and live.device == device
+                and live.decision is not None and not live.decision.calls
+                and not live.decision.failed and not live.decision.hard):
+            return live.decision.text
         return ""
 
     def warm_offline(self) -> float:
@@ -253,20 +339,64 @@ class Brain:
             return 0.0
         return time.time() - started
 
-    def _take_ahead(self, text: str, source: Source) -> tuple[Decision, str] | None:
-        """The answer fetched during the pause, if it is for exactly this command."""
-        with self._ahead_lock:           # waits for an answer that is still on its way
-            ahead, self._ahead = self._ahead, None
-        if (ahead and ahead["text"] == text and ahead["device"] == source.device
-                and time.time() - ahead["at"] < 20):
-            return ahead["decision"], ahead["provider"]
+    def _take_ahead(self, text: str, source: Source) -> _Live | None:
+        """The answer asked for during the pause, if it is for exactly this command.
+
+        It may still be on its way: follow() then hands it over as it arrives.
+        """
+        with self._ahead_lock:
+            live, self._ahead = self._ahead, None
+        if (live is not None and live.text == text and live.device == source.device
+                and time.time() - live.at < 20):
+            return live
         return None
 
     def _prompt(self, text: str) -> tuple[str, list[dict]]:
         core = self.core
         system = prompts.system_prompt(core.settings.name)
-        history = core.memory.recent_messages(int(core.settings.get("memory_turns")))
-        return system, history + [{"role": "user", "content": self._context() + text}]
+        exchanges = int(core.settings.get("memory_turns"))
+        # The last few exchanges word for word, older ones as a short summary.
+        history = core.memory.recent_messages(exchanges)
+        earlier = core.memory.earlier(exchanges) if exchanges > 0 else ""
+        return system, history + [{"role": "user", "content": self._context(earlier) + text}]
+
+    def tidy_memory(self) -> bool:
+        """Fold the older part of a long conversation into a short summary.
+
+        Runs after a reply, in the background, once two or more exchanges
+        have dropped out of the part that is sent word for word. The summary
+        is written by the same AI service that answers. When only the offline
+        model is in use it is not asked: the plain lines from
+        Memory.earlier() are used instead, so a long chat does not slow the
+        laptop down. Returns True when a new summary was saved.
+        """
+        core = self.core
+        exchanges = int(core.settings.get("memory_turns"))
+        if exchanges <= 0 or not self._tidying.acquire(blocking=False):
+            return False
+        try:
+            waiting = core.memory.not_summarised(exchanges)
+            chain = [p for p in core.router.chain() if p.configured()]
+            if len(waiting) < SUMMARISE_AFTER or not chain or chain[0].local:
+                return False
+            summary = core.memory.summary()
+            last_used = core.router.last_used
+            try:
+                text = core.router.answer(prompts.SUMMARY_SYSTEM, [{
+                    "role": "user",
+                    "content": prompts.summary_request(summary["text"] if summary else "",
+                                                       waiting)}])
+            except NoProviderError:
+                return False
+            finally:
+                core.router.last_used = last_used     # "Answered by" stays the command's service
+            text = " ".join(str(text).split())
+            if not text:
+                return False
+            core.memory.set_summary(text, waiting[-1]["id"])
+            return True
+        finally:
+            self._tidying.release()
 
     def confirm(self, yes: bool, source: Source | None = None,
                 on_text: OnText | None = None) -> Reply:
@@ -466,12 +596,12 @@ class Brain:
 
     # --- asking the AI ---------------------------------------------------------
 
-    def _context(self) -> str:
+    def _context(self, earlier: str = "") -> str:
         settings, memory = self.core.settings, self.core.memory
         return prompts.context_block(str(settings.get("home_city")),
                                      [fact["text"] for fact in memory.facts()],
                                      front_app=self.core.screen.app(),
-                                     routines=self.core.routines.names())
+                                     routines=self.core.routines.names(), earlier=earlier)
 
     def _tools(self) -> list[dict]:
         disabled = set(self.core.settings.get("disabled_actions"))
@@ -546,13 +676,15 @@ class Brain:
         core = self.core
         system, messages = self._prompt(text)
         try:
-            ahead = self._take_ahead(text, source)
-            if ahead is not None:
-                decision, provider = ahead
-                core.router.last_used = provider
-                if decision.text and not decision.calls and not decision.failed and on_text:
-                    on_text(decision.text)       # the answer was written during the pause
-            else:
+            decision, provider = None, ""
+            live = self._take_ahead(text, source)
+            if live is not None:
+                # The AI was already asked during the pause: take that answer,
+                # what is written so far at once and the rest as it arrives.
+                decision, provider = live.follow(on_text, on_reset)
+                if decision is not None:
+                    core.router.last_used = provider
+            if decision is None:
                 decision, provider = self._decide(system, messages, lang, on_text, on_reset)
             if decision.hard and not decision.calls:
                 # A hard question: let the stronger model write the answer.

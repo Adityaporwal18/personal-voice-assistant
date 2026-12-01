@@ -679,6 +679,8 @@ function detailLine(item) {
       ["first_sound", "first sound"], ["total", "total"]]
       .filter(([key]) => t[key] !== undefined).map(([key, label]) => `${label} ${Number(t[key]).toFixed(1)} s`);
     if (t.after_speech !== undefined) steps.push(`first sound ${Number(t.after_speech).toFixed(1)} s after you stopped speaking`);
+    // A silence between two pieces of the voice. Above 0.3 seconds it is heard as a break.
+    if (t.longest_pause !== undefined && t.longest_pause > 0.3) steps.push(`<b class="warn">the voice paused for ${Number(t.longest_pause).toFixed(1)} s</b>`);
     if (steps.length) parts.push(steps.join(" · "));
   }
   return parts.length ? `<div class="detail">${parts.join(" · ")}</div>` : "";
@@ -1098,7 +1100,8 @@ $("pin-form").addEventListener("submit", async (event) => {
 // Settings that are a plain on/off switch: the input is called "set-<key>".
 const SWITCHES = ["wake_enabled", "phone_access", "voice_lock", "face_unlock", "private_mode",
   "silent_mode", "barge_in", "echo_cancellation", "noise_suppression", "auto_gain", "cloud_stt",
-  "think_ahead", "live_transcript", "intruder_alert", "share_active_app", "mic_muted", "mute_hotkey"];
+  "think_ahead", "live_transcript", "intruder_alert", "share_active_app", "mic_muted", "mute_hotkey",
+  "sound_wake", "sound_idle"];
 
 const MODE_HINTS = {
   auto: "Claude answers first. If it fails, Gemini, then Groq, then the offline model take over.",

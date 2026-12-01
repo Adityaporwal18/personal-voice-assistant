@@ -45,6 +45,7 @@ class _Ahead:
     def __init__(self):
         self.cancelled = False
         self.done = threading.Event()
+        self.ready = threading.Event()       # the transcript is there and the AI has been asked
         self.score: float | None = None      # the voice score, if a check was needed
         self.rejected = False                # the voice did not match: nothing more was done
         self.heard = None                    # the transcript
@@ -55,15 +56,29 @@ class _Ahead:
 #   - the voice detector is sure it is speech,
 #   - it is loud enough to be a person near the laptop, and
 #   - it does not rise and fall like the sound the speakers are playing.
-# Three of the last four frames must count (about a quarter of a second).
-# These numbers come from measurements on this laptop at full volume: what
-# the echo canceller lets through of the assistant's own voice is quieter,
-# shorter and follows the speakers, so it does not pass.
-BARGE_SPEECH = 0.75
-BARGE_LOUDNESS = 250.0
+# Five of the last six frames must count: about 0.4 seconds of real speech.
+#
+# While the assistant speaks, the bar is higher than for a normal command
+# (0.85 instead of 0.5), because the echo canceller now and then lets a
+# little of the assistant's own voice through. With the earlier rule (0.75,
+# three frames of four) that leftover stopped a 60 second reply near its end.
+BARGE_SPEECH = 0.85
+BARGE_LOUDNESS = 300.0
 BARGE_ECHO = 0.6
-BARGE_WINDOW = 4
-BARGE_NEEDED = 3
+BARGE_WINDOW = 6
+BARGE_NEEDED = 5
+
+# A short word. "Stop", "chup" or "bas" last only a quarter of a second, so
+# the rule above does not catch them (measured: a lone "stop" was missed).
+# They are judged by what was said instead: when a short, loud bit of speech
+# ends, the speech model on this laptop reads the last second. If it is a
+# stop word, the reply stops. Anything else is ignored, so a leftover of the
+# assistant's own voice cannot stop it this way.
+SHORT_SPEECH = 0.75      # a frame at least this sure, and BARGE_LOUDNESS loud, may be a word
+SHORT_WINDOW = 5
+SHORT_NEEDED = 3
+SHORT_EVERY = 1.2        # at most one such check in this many seconds
+STOP_HINT = "stop, quiet, chup, bas, ruk jao"
 
 
 class VoiceLoop:
@@ -114,6 +129,16 @@ class VoiceLoop:
         self._recent: deque = deque(maxlen=12)
         self._barge_hits: deque = deque(maxlen=BARGE_WINDOW)
         self._interruption: list[np.ndarray] | None = None
+        # A reply that was cut off by an interruption: what was left to say, and
+        # the words that were being spoken. If the interruption has no words in
+        # it (or only the assistant's own), the reply is carried on.
+        self._cut_rest = ""
+        self._cut_words = ""
+        # The check for a short stop word said over a reply (see SHORT_SPEECH).
+        self._short_hits: deque = deque(maxlen=SHORT_WINDOW)
+        self._short_at = 0.0
+        self._short_busy = threading.Event()
+        self._short_stop = threading.Event()
 
     # --- control ------------------------------------------------------------
 
@@ -186,7 +211,9 @@ class VoiceLoop:
                 self._follow_up = 0.0
                 if audio is not None:
                     self._handle(audio, addressed)
-                elif trigger == "wake":
+                else:
+                    self._cut_rest = self._cut_words = ""
+                if audio is None and trigger == "wake":
                     # It woke up and nobody spoke: a false wake.
                     self.core.wake_log.mark_false_wake()
             except Exception as exc:   # keep the loop alive whatever happens
@@ -310,6 +337,8 @@ class VoiceLoop:
                 self.responder.stop()
                 self._follow_up = QUESTION_WAIT
                 return "follow"
+            if self._take_short_stop():
+                self.responder.stop()          # "stop" was said over it: just be quiet
             # Track the room noise slowly, so the recorder knows what "quiet" is.
             level = loudness(frame)
             if level < self._noise * 2.5:
@@ -327,7 +356,7 @@ class VoiceLoop:
                 if heard == "stop" and self.core.state != "idle":
                     self.responder.stop()      # a typed command's reply is being spoken
                 elif heard == "wake" and time.time() < self.wake_test_until:
-                    self.player.play(tone(WAKE_SOUND), 24000)    # a test: only show it
+                    self._beep(WAKE_SOUND)                       # a test: only show it
                 elif heard == "wake" and self.core.state == "idle":
                     self._woke_by_voice = True
                     if getattr(self.wake, "command_follows", False):
@@ -373,10 +402,11 @@ class VoiceLoop:
         before, self._interruption = self._interruption, None
         if not follow_up:
             self.core.events.publish("wake")
-            # The wake sound plays while recording has already begun, so a command
-            # spoken right after the wake phrase is not cut off at the start.
-            threading.Thread(target=self.player.play, args=(tone(WAKE_SOUND), 24000),
-                             daemon=True).start()
+            if settings.get("sound_wake"):
+                # The wake sound plays while recording has already begun, so a command
+                # spoken right after the wake phrase is not cut off at the start.
+                threading.Thread(target=self._beep, args=(WAKE_SOUND,), daemon=True,
+                                 name="wake-sound").start()
         self.core.set_state("listening", LAPTOP)
         # What the user is looking at right now ("close this", "save this").
         threading.Thread(target=self.core.screen.note, daemon=True, name="front-app").start()
@@ -385,21 +415,41 @@ class VoiceLoop:
         # The Silero voice detector decides where speech starts and ends. Without
         # it, loudness is used.
         fresh = getattr(self.vad, "clone", None)
-        endpointer = Endpointer(
-            fresh() if fresh else EnergyVad(self._noise),
-            silence_after=float(settings.get("end_silence_s")),
-            start_timeout=follow_up or float(settings.get("listen_start_s")),
-            ignore_first=0.0 if before else 0.35,
-            before=before, near_level=self._near_level())
+        near = self._near_level()
+
+        def new_endpointer(first_words=None, ignore: float = 0.0) -> Endpointer:
+            return Endpointer(
+                fresh() if fresh else EnergyVad(self._noise),
+                silence_after=float(settings.get("end_silence_s")),
+                start_timeout=follow_up or float(settings.get("listen_start_s")),
+                ignore_first=ignore, before=first_words, near_level=near)
+
+        endpointer = new_endpointer(before, 0.0 if before or not settings.get("sound_wake")
+                                    else 0.35)
         last_level = last_partial = 0.0
         ahead: _Ahead | None = None
         self._ahead = None
+        held = False
         while self._running:
             frame = self.mic.read(timeout=0.5)
             if frame is None:
                 self._check_mic()
                 if self.muted():
                     return None                # muted in the middle of a command
+                continue
+            if self._other_voice():
+                # The assistant is speaking (the reply to a typed command, or
+                # a reminder). The waiting time stands still until it has
+                # finished, and its voice is not taken for a command.
+                held = True
+                continue
+            if held:
+                held = False
+                self._settle()
+                self.mic.drain()
+                if not endpointer.started:
+                    endpointer = new_endpointer()     # the waiting time starts again
+                self.core.set_state("listening", LAPTOP)
                 continue
             now = time.time()
             if now - last_level > 0.08:        # the orb moves with the voice
@@ -411,8 +461,7 @@ class VoiceLoop:
                 if ahead is not None:
                     ahead.cancelled = True
                 if not follow_up:
-                    # Nobody spoke: a soft sound says "I stopped listening".
-                    self.player.play(tone(DONE_SOUND), 24000)
+                    self._idle_sound()         # nobody spoke (only if switched on in Settings)
                 return None
             if result == "done" or self._talk.is_set():
                 self._talk.clear()
@@ -435,6 +484,31 @@ class VoiceLoop:
         if level:
             self._user_level, self._user_level_at = level, time.time()
         return to_float(endpointer.audio())
+
+    def _other_voice(self) -> bool:
+        """True while the assistant speaks on the laptop for another reason than this command."""
+        core = self.core
+        if core.state in ("thinking", "speaking") and core.state_device == LAPTOP:
+            return True
+        return bool(getattr(self.player, "voice_playing", False))
+
+    def _settle(self) -> None:
+        """Wait until the last sound has really left the speakers."""
+        settle = getattr(self.player, "settle", None)
+        if settle:
+            settle()
+
+    def _beep(self, sound: list[float]) -> None:
+        """Play one of the short sounds. It is marked as "not the voice"."""
+        try:
+            self.player.play(tone(sound), 24000, voice=False)
+        except TypeError:
+            self.player.play(tone(sound), 24000)
+
+    def _idle_sound(self) -> None:
+        """The soft "I stopped listening" sound. Off unless the user switched it on."""
+        if self.core.settings.get("sound_idle"):
+            self._beep(DONE_SOUND)
 
     def _show_partial(self, pcm: np.ndarray) -> None:
         """Show the words so far on the Home screen, while the user is still speaking.
@@ -487,10 +561,16 @@ class VoiceLoop:
                     return
                 ahead.heard = self._hear(audio)
                 text = ahead.heard[0]
+                live = None
                 if text and not ahead.cancelled:
                     stt = ahead.heard.public() if hasattr(ahead.heard, "public") else None
-                    ahead.thought = core.brain.think_ahead(
+                    live = core.brain.begin_ahead(
                         text, Source(device=LAPTOP, local=True, heard=stt))
+                # From here on the recording's end need not wait for this work:
+                # the AI's answer is handed over while it is still being written.
+                ahead.ready.set()
+                if live is not None:
+                    ahead.thought = core.brain.run_ahead(live)
                     # If the AI's answer is plain words, make the sound of its
                     # first sentence now too. It is then ready the moment the
                     # recording ends.
@@ -506,6 +586,7 @@ class VoiceLoop:
                 ahead.heard = None         # the normal path will do the work again
             finally:
                 ahead.took = time.time() - started
+                ahead.ready.set()
                 ahead.done.set()
 
         threading.Thread(target=work, daemon=True, name="think-ahead").start()
@@ -540,10 +621,13 @@ class VoiceLoop:
         core.set_state("thinking", LAPTOP)
         started = time.time()
         source = Source(device=LAPTOP, local=True)
+        # If this recording is what interrupted a reply: what was left to say.
+        cut_rest, self._cut_rest = self._cut_rest, ""
+        cut_words, self._cut_words = self._cut_words, ""
         # Work that was started during the pause (voice score, transcript, AI choice).
         ahead, self._ahead = self._ahead, None
         if ahead is not None and not ahead.cancelled:
-            ahead.done.wait(timeout=12)
+            ahead.ready.wait(timeout=12)
         else:
             ahead = None
 
@@ -576,9 +660,17 @@ class VoiceLoop:
                 self._speak_fixed(prompts.phrase(core.reply_lang(LAPTOP), "not_heard"))
             return
         text = heard[0]
+        if cut_rest and (not text or language.own_words(text, cut_words)):
+            # The "interruption" had no words in it, or only the assistant's own
+            # (a cough, a noise, a little of its own voice in the microphone).
+            # Carry on with the reply, from the sentence that was cut.
+            core.log.add("barge_in", {"heard": text[:80]}, "done",
+                         "nothing was said: the reply was carried on", device=LAPTOP)
+            self._carry_on(cut_rest, source)
+            return
         if not text:
             if addressed:
-                self.player.play(tone(DONE_SOUND), 24000)
+                self._idle_sound()
             return
         # Which engine heard it, and how sure it was (shown on the Activity screen).
         source.heard = heard.public() if hasattr(heard, "public") else None
@@ -603,14 +695,27 @@ class VoiceLoop:
         else:
             timing["voice_check"] = round(checked - started, 2)
             timing["speech_to_text"] = round(time.time() - checked, 2)
-        self._barge_hits.clear()
-        self._recent.clear()
+        self._forget_barge()
         reply = self.responder.respond(text, source, self.player.play, timing, started,
                                        poll=self._poll_while_busy)
         if self._interruption is not None:
-            # The user spoke over the reply: listen to them now.
+            # Something was heard over the reply: listen to it now. What was
+            # left to say is kept, in case it turns out to be nothing.
+            self._cut_rest = self.responder.unsaid
+            self._cut_words = self.responder.cut_words
             self._follow_up = QUESTION_WAIT
             return
+        self._after_reply(reply)
+
+    def _after_reply(self, reply) -> None:
+        """A reply has been spoken to its end: start the waiting time for a follow-up.
+
+        The waiting time must not start while the voice is still coming out
+        of the speakers, so this first waits for the last sound and then
+        throws away what the microphone picked up of it.
+        """
+        core = self.core
+        self._settle()
         self.mic.drain()                      # forget the echo of our own voice
         if reply is None or reply.stopped or self.responder.was_stopped:
             return
@@ -620,6 +725,19 @@ class VoiceLoop:
         if reply.pending or reply.expects_answer:
             # A question is waiting: always listen for the answer.
             self._follow_up = max(self._follow_up, QUESTION_WAIT)
+
+    def _carry_on(self, rest: str, source: Source) -> None:
+        """Say the rest of a reply that was cut off for nothing."""
+        self._forget_barge()
+        self.responder.say(rest, source, self.player.play, poll=self._poll_while_busy)
+        if self._interruption is not None:
+            # Interrupted again: listen. A reply is carried on only once.
+            self._follow_up = QUESTION_WAIT
+            return
+        self._settle()
+        self.mic.drain()
+        if not self.responder.was_stopped:
+            self._follow_up = float(self.core.settings.get("followup_s"))
 
     def _hear(self, audio: np.ndarray):
         """Speech to text, with the expected words and the user's usual language as hints."""
@@ -643,7 +761,57 @@ class VoiceLoop:
             return False
         if self.wake is not None and self._hear_wake(frame, stop_only=True) == "stop":
             return True
-        return self._speaking_here() and self._barged_in(frame)
+        if self._speaking_here() and self._barged_in(frame):
+            return True
+        return self._take_short_stop()
+
+    def _forget_barge(self) -> None:
+        """A new reply starts: forget what was heard during the one before."""
+        self._barge_hits.clear()
+        self._short_hits.clear()
+        self._recent.clear()
+        self._short_stop.clear()
+
+    def _take_short_stop(self) -> bool:
+        """True (once) when a stop word was heard over the reply."""
+        if not self._short_stop.is_set():
+            return False
+        self._short_stop.clear()
+        return True
+
+    def _maybe_short_word(self, speech: float, level: float) -> None:
+        """Notice a short, loud bit of speech that has just ended, and have it read."""
+        hits = self._short_hits
+        hits.append(speech >= SHORT_SPEECH and level >= BARGE_LOUDNESS)
+        ended = len(hits) >= 2 and not hits[-1] and not hits[-2]
+        if sum(hits) < SHORT_NEEDED or not (ended or all(hits)):
+            return
+        now = time.time()
+        if self._short_busy.is_set() or now - self._short_at < SHORT_EVERY:
+            return
+        if not hasattr(self.transcriber, "ready"):
+            return                           # no speech model on this laptop
+        self._short_at = now
+        self._short_busy.set()
+        hits.clear()
+        pcm = np.concatenate(list(self._recent))
+
+        def work() -> None:
+            try:
+                heard = self.transcriber.transcribe(to_float(pcm), STOP_HINT, local_only=True,
+                                                    likely=self.core.reply_lang(LAPTOP))
+                text = heard[0]
+                if (text and self._speaking_here()
+                        and language.sounds_like_stop(text, self.core.settings.name)):
+                    self.core.log.add("stop_word", {"heard": text[:40]}, "done",
+                                      "said while the assistant was speaking", device=LAPTOP)
+                    self._short_stop.set()
+            except Exception:
+                pass                         # this check must never break the reply
+            finally:
+                self._short_busy.clear()
+
+        threading.Thread(target=work, daemon=True, name="stop-word").start()
 
     def _speaking_here(self) -> bool:
         """True while a reply is being spoken on the laptop speakers."""
@@ -663,14 +831,17 @@ class VoiceLoop:
             return False
         self._recent.append(frame)
         speech = self.vad.feed(frame)
+        level = loudness(frame)
         self._barge_hits.append(
-            speech >= BARGE_SPEECH and loudness(frame) >= BARGE_LOUDNESS
+            speech >= BARGE_SPEECH and level >= BARGE_LOUDNESS
             and self.mic.frontend.echo_likeness() < BARGE_ECHO)
         if sum(self._barge_hits) < BARGE_NEEDED:
+            self._maybe_short_word(speech, level)
             return False
         # Keep the last moments of sound: they hold the user's first words.
         self._interruption = list(self._recent)[-(BARGE_WINDOW + 3):]
         self._barge_hits.clear()
+        self._short_hits.clear()
         self._recent.clear()
         self.core.events.publish("interrupted", device=LAPTOP)
         return True
@@ -684,6 +855,7 @@ class VoiceLoop:
             samples, rate = self.speaker.synth(text)
             if len(samples):
                 self.player.play(samples, rate)
+                self._settle()
         self.mic.drain()
 
 

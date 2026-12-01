@@ -108,6 +108,11 @@ class Endpointer:
     KEEP = 0.35      # once speaking, a frame at or above this still counts
     NEAR = 0.3       # a voice quieter than this share of the user's level is "not the user"
     LEARN_FRAMES = 6 # the user's level is learned from the first half second of speech
+    # The waiting time never runs out in the middle of somebody's words: if a
+    # voice was heard in the last moment (even a quiet one), it waits a little
+    # longer, up to this many extra seconds.
+    VOICE_RECENT = 0.6
+    EXTRA_WAIT = 6.0
 
     def __init__(self, vad=None, silence_after: float = 1.5, max_seconds: float = 30.0,
                  start_timeout: float = 8.0, ignore_first: float = 0.0,
@@ -127,6 +132,7 @@ class Endpointer:
         self.speech_seconds = 0.0     # how much of the recording was speech
         self.near_level = near_level
         self._levels: list[float] = []   # loudness of the speech frames (to learn the level)
+        self._voice_at = -10.0           # when any voice, near or far, was last heard
 
     @property
     def started(self) -> bool:
@@ -146,6 +152,7 @@ class Endpointer:
     def _is_speech(self, frame: np.ndarray, needed: float) -> bool:
         if self.vad.feed(frame) < needed:
             return False
+        self._voice_at = self._elapsed
         level = loudness(frame)
         near = self.near_level
         if near is None and len(self._levels) >= self.LEARN_FRAMES:
@@ -171,7 +178,9 @@ class Endpointer:
             if not speech:
                 self._levels = self._levels[:-1] if self._speech_run else self._levels
             if self._elapsed > self.start_timeout:
-                return "timeout"
+                talking = self._elapsed - self._voice_at <= self.VOICE_RECENT
+                if not talking or self._elapsed > self.start_timeout + self.EXTRA_WAIT:
+                    return "timeout"
             # Keep only half a second from before the speech starts.
             self.frames = self.frames[-6:]
             return "wait"

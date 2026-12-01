@@ -10,6 +10,7 @@ What is left for you, what could not be tested on the real thing, and what is pl
 - [ ] Set your home city in Settings (for the weather and the briefing).
 - [ ] Speak ten test commands in English and Hinglish and note any that fail. Check the Activity screen: it shows what was heard, by which speech engine, and how long each step took.
 - [ ] Try these with your own voice, because they could only be tested with computer-made speech:
+  - Ask for something long ("tell me about the solar system") and listen to the whole reply. It should not pause between sentences, cut itself off or beep. The Activity screen marks a reply in which the voice paused for more than 0.3 seconds.
   - Talk over a reply. It should stop and listen. Try it at your normal speaker volume and at full volume.
   - Say "stop", "chup", "bas" while it talks.
   - Pause for a second in the middle of a command. It should wait.
@@ -37,7 +38,7 @@ What is left for you, what could not be tested on the real thing, and what is pl
 - Gemini's newest free model was "overloaded" for the whole evening of this run. The app then uses the backup model, which answered in 1 to 1.4 seconds.
 - The local speech model (Whisper small) is clearly weaker on Hindi than Groq's. In private or offline mode, set "Language you speak" to Hindi / Hinglish if Hinglish is misheard.
 - A sentence with "and then" may give only its first action: the AI sometimes waits for the first result before it picks the second. The small offline model usually picks one action per sentence.
-- Barge-in needs the echo canceller. For the first seconds after start, and now and then later, it lets a little of the assistant's own voice through. A second check stops that from interrupting, but it also makes barge-in need about a quarter of a second of clear speech.
+- Barge-in needs the echo canceller. For the first seconds after start, and now and then later, it lets a little of the assistant's own voice through. So interrupting needs about 0.4 seconds of clear speech. A short stop word is checked separately and takes about a second to act. If a reply is ever cut for nothing, it carries on by itself after about two seconds.
 - A video or other people talking in the room: voices much quieter than yours are ignored once the assistant knows how loud you are. A voice as loud as yours can still keep a recording going, up to 30 seconds.
 - Follow-up listening (6 seconds after a reply) hears anything you say in that time as a command. Set it to "off" in Settings if you often talk to other people right after a reply.
 - A wake name the wake model does not know works only after "Hey", "Hi" or "Okay", and a little slower.
