@@ -163,7 +163,7 @@ def create_app(core, runtime=None) -> FastAPI:
             "state": core.state,
             "device": {"id": who.device, "name": who.name, "local": who.local},
             "parts": runtime.status() if runtime else {"loading": False},
-            "security": {**core.security.status(),
+            "security": {**core.security.status(who.device),
                          "unlocked": core.security.is_unlocked(who.device)},
             "providers": core.router.status(),
             "last_provider": core.router.last_used,
@@ -250,10 +250,15 @@ def create_app(core, runtime=None) -> FastAPI:
             raise HTTPException(400, str(exc)) from exc
         allowed, score = core.security.voice_allowed(samples, who.device)
         if not allowed:
+            locked = core.security.pin_needed(who.device)
             core.log.add("voice_check", {"score": round(score, 2)}, "blocked",
-                         "voice not recognised", device=who.device)
-            core.events.publish("rejected", score=round(score, 2), device=who.device)
-            return {"rejected": True, "heard": "", "text": prompts.phrase("en", "not_verified")}
+                         "three failed voice checks: PIN needed" if locked
+                         else "voice not recognised", device=who.device)
+            core.events.publish("rejected", score=round(score, 2), device=who.device,
+                                pin_needed=locked)
+            key = "voice_locked" if locked else "not_verified"
+            return {"rejected": True, "heard": "", "pin_needed": locked,
+                    "text": prompts.phrase(core.reply_lang(who.device), key)}
         try:
             heard = runtime.transcriber.transcribe(samples, understand.hint_words(core),
                                                    likely=core.reply_lang(who.device))
@@ -542,21 +547,58 @@ def create_app(core, runtime=None) -> FastAPI:
 
     # --- security: voice and face enrolment (laptop only) ----------------------------------------
 
-    @app.post("/api/security/voice/sample")
-    def voice_sample(who: Client = Depends(laptop_only)):
-        """Record one sample sentence from the laptop microphone."""
+    def record_voice(seconds: float):
+        """Record the user's voice for the voice lock.
+
+        The clip comes through the same microphone path as real commands
+        (with the same cleaning), so samples and commands sound alike to the
+        speaker model.
+        """
         from ..audio.io import loudness, record_clip
 
         if core.security.voice is None:
             raise HTTPException(503, "The voice lock is not ready. Run: python -m assistant setup")
         try:
-            clip = record_clip(4.0)
+            if runtime is not None and runtime.loop is not None:
+                clip = runtime.loop.capture(seconds)
+            else:
+                clip = record_clip(seconds)
         except Exception as exc:
             raise HTTPException(503, f"The microphone could not be used: {exc}") from exc
         if loudness((clip * 32768).astype("int16")) < 150:
             raise HTTPException(400, "I could not hear you. Speak a little louder and try again.")
-        voice_samples.append(clip)
+        return clip
+
+    @app.post("/api/security/voice/sample")
+    def voice_sample(who: Client = Depends(laptop_only)):
+        """Record one of the first five sample sentences."""
+        voice_samples.append(record_voice(4.0))
         return {"count": len(voice_samples), "needed": VOICE_SAMPLES_NEEDED}
+
+    @app.post("/api/security/voice/add")
+    def voice_add(who: Client = Depends(laptop_only)):
+        """Add one more sample to a saved voice print (up to 15)."""
+        voice = core.security.voice
+        if voice is None or not voice.enrolled():
+            raise HTTPException(409, "Record the first five samples before adding more.")
+        clip = record_voice(4.0)
+        try:
+            count = voice.add_sample(clip)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        core.log.add("voice_enrolment", {"samples": count}, "done", "voice sample added",
+                     device=who.device)
+        return {"count": count, **core.security.status(who.device)}
+
+    @app.post("/api/security/voice/test")
+    def voice_test(who: Client = Depends(laptop_only)):
+        """Say something and see the match score. Nothing is saved or counted."""
+        voice = core.security.voice
+        if voice is None or not voice.enrolled():
+            raise HTTPException(409, "No voice print is saved yet.")
+        score = round(float(voice.score(record_voice(3.0))), 2)
+        threshold = float(core.settings.get("voice_threshold"))
+        return {"score": score, "threshold": threshold, "passed": score >= threshold}
 
     @app.post("/api/security/voice/finish")
     def voice_finish(who: Client = Depends(laptop_only)):

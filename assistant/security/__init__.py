@@ -17,6 +17,7 @@ PIN_LOCK_SECONDS = 5 * 60
 UNLOCK_SECONDS = 10 * 60
 SHORT_SPEECH_SECONDS = 1.5      # shorter speech cannot be compared reliably
 RECENT_SECONDS = 60             # how long a passed voice check covers a short answer
+MAX_VOICE_FAILS = 3             # this many failed voice checks in a row ask for the PIN
 
 
 class SecurityError(ValueError):
@@ -32,6 +33,9 @@ class Security:
         self.face = None    # set by the app when face unlock is ready
         self._unlocked_until: dict[str, float] = {}
         self._voice_ok_at: dict[str, float] = {}     # when each device last passed the voice check
+        self._voice_fails: dict[str, int] = {}       # failed voice checks in a row, per device
+        self._pin_needed: set[str] = set()           # devices that must type the PIN first
+        self.last_voice: dict[str, dict] = {}        # the last voice check of each device
         self._wrong_pins = 0
         self._pin_locked_until = 0.0
 
@@ -60,6 +64,9 @@ class Security:
         if verify_pin(pin, stored):
             self._wrong_pins = 0
             self._unlocked_until[device] = now + UNLOCK_SECONDS
+            # The PIN also ends "three voice checks failed".
+            self._pin_needed.discard(device)
+            self._voice_fails[device] = 0
             return True, "Unlocked for 10 minutes."
         self._wrong_pins += 1
         if self._wrong_pins >= MAX_WRONG_PINS:
@@ -80,20 +87,45 @@ class Security:
         """True when a voice print is saved and the lock is switched on."""
         return bool(self._settings.get("voice_lock") and self.voice and self.voice.enrolled())
 
-    def voice_allowed(self, audio, device: str) -> tuple[bool, float]:
-        """Is this the owner's voice? A PIN-unlocked device is always allowed."""
+    def voice_allowed(self, audio, device: str, count: bool = True) -> tuple[bool, float]:
+        """Is this the owner's voice? A PIN-unlocked device is always allowed.
+
+        Three failed checks in a row stop voice commands from that device
+        until the PIN is typed (only if a PIN is set: otherwise there would
+        be no way back in).
+
+        count: False for sound that was only overheard (while listening for a
+        follow-up). A failed check there does not count towards the three.
+        """
         if not self.voice_lock_active() or self.is_unlocked(device):
             return True, 1.0
+        if device in self._pin_needed:
+            return False, 0.0
         # One or two words ("yes", "haan") are too short to compare reliably.
         # They are accepted only right after a command that passed the check.
         short = len(audio) < SHORT_SPEECH_SECONDS * 16000
         if short and time.time() - self._voice_ok_at.get(device, 0) < RECENT_SECONDS:
             return True, 1.0
         score = self.voice.score(audio)
-        allowed = score >= float(self._settings.get("voice_threshold"))
+        threshold = float(self._settings.get("voice_threshold"))
+        allowed = score >= threshold
+        self.last_voice[device] = {"score": round(score, 2), "allowed": allowed,
+                                   "threshold": threshold, "at": time.time()}
         if allowed:
             self._voice_ok_at[device] = time.time()
+            self._voice_fails[device] = 0
+        elif count:
+            self._voice_fails[device] = self._voice_fails.get(device, 0) + 1
+            if self._voice_fails[device] >= MAX_VOICE_FAILS and self.has_pin():
+                self._pin_needed.add(device)
         return allowed, score
+
+    def pin_needed(self, device: str) -> bool:
+        """True after three failed voice checks: only the PIN lets this device back in."""
+        return device in self._pin_needed and not self.is_unlocked(device)
+
+    def voice_fails(self, device: str) -> int:
+        return self._voice_fails.get(device, 0)
 
     # --- face unlock -------------------------------------------------------
 
@@ -115,10 +147,21 @@ class Security:
             return "Type your PIN in the app first, then ask again."
         return None
 
-    def status(self) -> dict:
+    def status(self, device: str = "laptop") -> dict:
+        from .voicelock import MAX_SAMPLES
+
+        last = self.last_voice.get(device)
         return {
             "pin_set": self.has_pin(),
             "voice_enrolled": bool(self.voice and self.voice.enrolled()),
+            "voice_samples": self.voice.count() if self.voice else 0,
+            "voice_samples_max": MAX_SAMPLES,
+            "voice_threshold": float(self._settings.get("voice_threshold")),
+            "voice_last": None if last is None else {
+                "score": last["score"], "allowed": last["allowed"],
+                "seconds_ago": round(time.time() - last["at"])},
+            "voice_fails": self.voice_fails(device),
+            "pin_needed": self.pin_needed(device),
             "face_enrolled": bool(self.face and self.face.enrolled()),
             "voice_lock": bool(self._settings.get("voice_lock")),
             "face_unlock": bool(self._settings.get("face_unlock")),

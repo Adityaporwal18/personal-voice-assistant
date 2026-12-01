@@ -332,13 +332,18 @@ class VoiceLoop:
         source = Source(device=LAPTOP, local=True)
 
         # Voice check: a stranger's voice stops here.
-        allowed, score = core.security.voice_allowed(audio, source.device)
+        allowed, score = core.security.voice_allowed(audio, source.device, count=addressed)
         if not allowed:
+            locked = core.security.pin_needed(source.device)
             core.log.add("voice_check", {"score": round(score, 2)}, "blocked",
-                         "voice not recognised", device=source.device)
+                         "three failed voice checks: PIN needed" if locked
+                         else "voice not recognised", device=source.device)
             if addressed:
-                core.events.publish("rejected", score=round(score, 2), device=LAPTOP)
-                self._speak_fixed(prompts.phrase("en", "not_verified"))
+                core.events.publish("rejected", score=round(score, 2), device=LAPTOP,
+                                    pin_needed=locked)
+                lang = core.reply_lang(LAPTOP)
+                self._speak_fixed(prompts.phrase(lang, "voice_locked" if locked
+                                                 else "not_verified"))
             return
 
         heard = self._hear(audio)
@@ -434,8 +439,8 @@ class VoiceLoop:
     def _speak_fixed(self, text: str) -> None:
         self.core.set_state("speaking", LAPTOP)
         self.core.events.publish("reply", text=text, provider="", actions=[], pending=None,
-                                 ui=None, lang="en", device=LAPTOP, heard="", timing={},
-                                 stopped=False)
+                                 ui=None, lang=language.voice_lang(text), device=LAPTOP,
+                                 heard="", timing={}, stopped=False)
         if not self.core.settings.get("silent_mode"):
             samples, rate = self.speaker.synth(text)
             if len(samples):

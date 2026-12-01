@@ -9,6 +9,7 @@ import pytest
 from assistant.audio import models
 from assistant.audio.io import resample
 from assistant.security.voicelock import VoiceLock, _trim_silence
+from assistant.server.app import create_app
 from assistant.types import Source
 
 from .fakes import call
@@ -36,9 +37,20 @@ class FakeVoice:
     def enroll(self, clips):
         self.enrolled_with = clips
         self._enrolled = True
+        self.samples = len(clips)
+
+    def count(self):
+        return getattr(self, "samples", 5 if self._enrolled else 0)
+
+    def add_sample(self, clip):
+        if self.count() >= 15:
+            raise ValueError("15 samples are saved already.")
+        self.samples = self.count() + 1
+        return self.samples
 
     def clear(self):
         self._enrolled = False
+        self.samples = 0
 
 
 class FakeFace:
@@ -245,8 +257,14 @@ def test_real_voice_lock_tells_two_voices_apart(db, settings):
     assert lock.score(say(command, "af_heart")) > threshold          # the owner
     assert lock.score(say(command, "am_michael")) < threshold        # a friend
     assert lock.score(say(command, "bm_george")) < threshold
+
+    # More samples can be added later, and the owner still passes.
+    assert lock.count() == 5
+    assert lock.add_sample(say("Remind me to drink water in ten minutes.", "af_heart")) == 6
+    assert lock.score(say(command, "af_heart")) > threshold
+    assert lock.score(say(command, "am_michael")) < threshold
     lock.clear()
-    assert not lock.enrolled()
+    assert not lock.enrolled() and lock.count() == 0
 
 
 FACES = Path(__file__).resolve().parent.parent / ".cache" / "faces"
@@ -277,3 +295,195 @@ def test_real_face_unlock_tells_two_people_apart(db):
     assert lock.matches(np.full((480, 640, 3), 120, np.uint8)) is False   # nobody there
     with pytest.raises(ValueError):
         lock.add_sample(np.full((480, 640, 3), 120, np.uint8))
+
+
+# --- voice lock accuracy: more samples, the score, and the PIN fallback ----------------------
+
+def unit(*values):
+    vector = np.array(values, dtype=np.float32)
+    return vector / np.linalg.norm(vector)
+
+
+class LockWithPrints(VoiceLock):
+    """A VoiceLock whose "speaker model" reads the voice print straight from the clip."""
+
+    def embed(self, audio):
+        return unit(*audio[:3])
+
+
+def clip(*values):
+    return np.array(values, dtype=np.float32)
+
+
+def test_more_voice_samples_can_be_added_up_to_fifteen(db):
+    lock = LockWithPrints(db)
+    lock.enroll([clip(1, 0.1 * n, 0) for n in range(5)])
+    assert lock.enrolled() and lock.count() == 5
+    for expected in range(6, 16):
+        assert lock.add_sample(clip(1, 0, 0.1 * expected)) == expected
+    with pytest.raises(ValueError):
+        lock.add_sample(clip(1, 0, 0))
+    # They are kept after a restart, and the store is encrypted.
+    assert LockWithPrints(db).count() == 15
+    raw = db.query("SELECT value FROM secrets WHERE key = 'voice_prints'")[0]["value"]
+    assert "0.1" not in raw and "[" not in raw
+
+
+def test_samples_from_another_place_help_that_place(db):
+    """Speech from across the room is far from the average, but close to the samples
+    that were recorded across the room."""
+    lock = LockWithPrints(db)
+    near = [clip(1, 0.02 * n, 0) for n in range(5)]
+    lock.enroll(near)
+    across_the_room = clip(0.55, 0.83, 0.05)
+    before = lock.score(across_the_room)
+    for n in range(3):
+        lock.add_sample(clip(0.55, 0.83, 0.02 * n))
+    after = lock.score(across_the_room)
+    assert before < 0.65 < 0.95 < after
+    stranger = clip(0, 0.1, 1)
+    assert lock.score(stranger) < 0.2                      # more samples did not let a stranger in
+    assert lock.score(clip(1, 0.03, 0)) > 0.95             # and speech at the laptop still passes
+
+
+def test_a_voice_print_from_version_1_still_works(db):
+    import json
+
+    db.put_secret("voice_print", json.dumps(unit(1, 0, 0).tolist()))     # the old single average
+    lock = LockWithPrints(db)
+    assert lock.enrolled() and lock.count() == 1
+    assert lock.score(clip(1, 0.05, 0)) > 0.9
+    assert lock.add_sample(clip(1, 0.1, 0)) == 2
+    assert db.get_secret("voice_print") is None and LockWithPrints(db).count() == 2
+
+
+def test_three_failed_voice_checks_fall_back_to_the_pin(core):
+    security = core.security
+    security.voice = FakeVoice(score=0.1)
+    security.set_pin("4821")
+    for expected in (1, 2):
+        assert security.voice_allowed(LONG, "laptop")[0] is False
+        assert security.voice_fails("laptop") == expected and not security.pin_needed("laptop")
+    assert security.voice_allowed(LONG, "laptop")[0] is False
+    assert security.pin_needed("laptop")
+    # From now on even the owner's voice is refused: only the PIN helps.
+    security.voice.next_score = 0.9
+    assert security.voice_allowed(LONG, "laptop")[0] is False
+    assert security.status("laptop")["pin_needed"] is True
+    assert security.voice_allowed(LONG, "phone1")[0] is True          # other devices are not affected
+    assert security.try_pin("4821", "laptop")[0] is True
+    assert not security.pin_needed("laptop") and security.voice_fails("laptop") == 0
+    security.lock("laptop")                                           # the 10 minutes are over
+    assert security.voice_allowed(LONG, "laptop")[0] is True          # the voice works again
+
+
+def test_a_passed_check_starts_the_count_again(core):
+    security = core.security
+    voice = security.voice = FakeVoice(score=0.1)
+    security.set_pin("4821")
+    security.voice_allowed(LONG, "laptop")
+    security.voice_allowed(LONG, "laptop")
+    voice.next_score = 0.8
+    assert security.voice_allowed(LONG, "laptop")[0] is True and security.voice_fails("laptop") == 0
+    voice.next_score = 0.1
+    security.voice_allowed(LONG, "laptop")
+    assert not security.pin_needed("laptop")                          # 2 + 1 with a pass between
+
+
+def test_without_a_pin_there_is_no_lock_out(core):
+    security = core.security
+    security.voice = FakeVoice(score=0.1)
+    for _ in range(5):
+        security.voice_allowed(LONG, "laptop")
+    assert not security.pin_needed("laptop")                          # there would be no way back in
+    security.voice.next_score = 0.9
+    assert security.voice_allowed(LONG, "laptop")[0] is True
+
+
+def test_overheard_speech_does_not_count_towards_the_three(core):
+    security = core.security
+    security.voice = FakeVoice(score=0.1)
+    security.set_pin("4821")
+    for _ in range(6):
+        assert security.voice_allowed(LONG, "laptop", count=False)[0] is False
+    assert security.voice_fails("laptop") == 0 and not security.pin_needed("laptop")
+
+
+def test_the_loop_says_when_the_pin_is_needed(data_dir):
+    from .test_voice import make_loop
+
+    core, loop, events = make_loop(data_dir, heard="open chrome")
+    core.security.voice = FakeVoice(score=0.1)
+    core.security.set_pin("4821")
+    for _ in range(3):
+        loop._handle(LONG)
+    assert loop.speaker.said[0].startswith("I did not recognise your voice")
+    assert loop.speaker.said[2].startswith("Three voice checks in a row failed")
+    rejected = [e for e in events if e["type"] == "rejected"]
+    assert [e["pin_needed"] for e in rejected] == [False, False, True]
+    assert core.log.recent()[0]["detail"] == "three failed voice checks: PIN needed"
+    assert not any(e["type"] == "heard" for e in events)             # nothing was transcribed
+
+
+def test_the_score_is_shown_and_the_threshold_can_be_changed(core, monkeypatch):
+    from assistant.audio import io
+
+    loud = (np.sin(np.arange(64000) / 6) * 0.3).astype(np.float32)
+    monkeypatch.setattr(io, "record_clip", lambda seconds: loud)
+    voice = core.security.voice = FakeVoice(score=0.41)
+    client = browser(core)
+    core.security.voice_allowed(LONG, "laptop")
+    security = client.get("/api/state").json()["security"]
+    assert security["voice_last"]["score"] == 0.41 and security["voice_last"]["allowed"] is True
+    assert security["voice_threshold"] == 0.35 and security["voice_samples"] == 5
+    assert security["voice_samples_max"] == 15 and security["voice_fails"] == 0
+
+    assert client.put("/api/settings", json={"voice_threshold": 0.5}).status_code == 200
+    test = client.post("/api/security/voice/test").json()
+    assert test == {"score": 0.41, "threshold": 0.5, "passed": False}
+    assert core.security.voice_fails("laptop") == 0                   # a test is not counted
+    assert client.put("/api/settings", json={"voice_threshold": 0.99}).status_code == 400
+
+
+def test_adding_a_voice_sample_from_the_security_screen(core, monkeypatch):
+    from assistant.audio import io
+
+    loud = (np.sin(np.arange(64000) / 6) * 0.3).astype(np.float32)
+    monkeypatch.setattr(io, "record_clip", lambda seconds: loud)
+    core.security.voice = FakeVoice(enrolled=False)
+    client = browser(core)
+    assert client.post("/api/security/voice/add").status_code == 409  # the first five come first
+    core.security.voice = FakeVoice()
+    reply = client.post("/api/security/voice/add").json()
+    assert reply["count"] == 6 and reply["voice_samples"] == 6
+    core.security.voice.samples = 15
+    assert client.post("/api/security/voice/add").status_code == 400
+    phone, _ = pair_phone(core)
+    assert phone.post("/api/security/voice/add").status_code == 403
+    assert phone.post("/api/security/voice/test").status_code == 403
+
+
+def test_voice_samples_come_through_the_loops_microphone(core):
+    """Samples are recorded on the same cleaned path as real commands."""
+    from assistant.audio.respond import Responder
+
+    loud = (np.sin(np.arange(64000) / 6) * 0.3).astype(np.float32)
+
+    class Loop:
+        captured = []
+        def capture(self, seconds, timeout=8.0):
+            self.captured.append(seconds)
+            return loud
+
+    class Runtime:
+        loop = Loop()
+        wake = transcriber = frontend = None
+        def __init__(self): self.responder = Responder(core, None)
+        def status(self): return {"loading": False}
+        def laptop_play(self): return None
+
+    core.security.voice = FakeVoice()
+    client = browser(core, app=create_app(core, Runtime()))
+    assert client.post("/api/security/voice/add").json()["count"] == 6
+    assert client.post("/api/security/voice/test").json()["score"] == 0.9
+    assert Runtime.loop.captured == [4.0, 3.0]

@@ -172,7 +172,9 @@ function onEvent(event) {
       if (mine(event)) $("t-reply").classList.remove("streaming");
       break;
     case "rejected":
-      if (mine(event)) notice("I did not recognise your voice. Open Security and type your PIN to continue.");
+      if (mine(event)) notice(event.pin_needed
+        ? "Three voice checks in a row failed. Voice commands are off until you type your PIN on the Security screen."
+        : `I did not recognise your voice (score ${Number(event.score).toFixed(2)}). Open Security and type your PIN to continue.`);
       break;
     case "reminder":
       toast(event.text);
@@ -814,6 +816,17 @@ function renderSecurity() {
   $("pin-current").hidden = !security.pin_set;
   steps("voice-steps", voiceCount, VOICE_SENTENCES.length);
   steps("face-steps", security.face_enrolled ? 3 : faceCount, 3);
+  // Voice lock details: how many samples, and the score of the last check.
+  $("voice-more").hidden = !security.voice_enrolled;
+  $("voice-record").textContent = security.voice_enrolled ? "Start over (5 new samples)" : "Record a sample";
+  $("voice-samples-line").textContent = security.voice_enrolled
+    ? `${security.voice_samples} of ${security.voice_samples_max} samples saved. More samples from other places (across the room, with a fan or music on) make it more reliable.`
+    : "";
+  const last = security.voice_last;
+  $("voice-score-line").textContent = security.pin_needed
+    ? "Three voice checks in a row failed. Type your PIN below to switch voice commands back on."
+    : last ? `Last voice check: score ${last.score.toFixed(2)}, needed ${security.voice_threshold.toFixed(2)}: ${last.allowed ? "passed" : "refused"}.${security.voice_fails ? ` Failed checks in a row: ${security.voice_fails} of 3.` : ""}`
+    : "";
 }
 
 async function loadSecurity() {
@@ -944,6 +957,40 @@ $("voice-record").addEventListener("click", async () => {
     }
   } else {
     $("voice-sentence").textContent = VOICE_SENTENCES[voiceCount];
+  }
+});
+
+// More samples later: each one from a different place or with a different noise.
+const VOICE_PLACES = [
+  "Sit at the laptop and speak normally.",
+  "Move about two metres away and speak a little louder.",
+  "Speak from across the room.",
+  "Turn on a fan, or play quiet music, and speak from your usual seat.",
+  "Speak quietly, as you would late at night.",
+];
+$("voice-add").addEventListener("click", async () => {
+  const button = $("voice-add");
+  const count = store.info?.security?.voice_samples || 0;
+  const sentence = VOICE_SENTENCES[count % VOICE_SENTENCES.length];
+  toast(`${VOICE_PLACES[count % VOICE_PLACES.length]} Then read aloud: "${sentence}"`);
+  await new Promise((resolve) => setTimeout(resolve, 3500));
+  button.disabled = true;
+  button.textContent = "Recording for 4 seconds, speak now";
+  const result = await run(() => api("/api/security/voice/add", { method: "POST" }));
+  button.disabled = false;
+  button.textContent = "Add a sample";
+  if (result) { toast(`Sample ${result.count} of ${result.voice_samples_max} saved.`); loadSecurity(); }
+});
+
+$("voice-test").addEventListener("click", async () => {
+  const button = $("voice-test");
+  button.disabled = true;
+  button.textContent = "Speak now for 3 seconds";
+  const result = await run(() => api("/api/security/voice/test", { method: "POST" }));
+  button.disabled = false;
+  button.textContent = "Test my voice";
+  if (result) {
+    $("voice-score-line").textContent = `Test: score ${result.score.toFixed(2)}, needed ${result.threshold.toFixed(2)}: ${result.passed ? "this voice would pass" : "this voice would be refused"}.`;
   }
 });
 
