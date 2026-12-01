@@ -31,3 +31,8 @@ Two lines per build step (the steps are the build order in section 11 of the pla
 
 - Done: camera describe, read text and identify, plus screen explain. Photos come from the laptop camera, from the Camera screen, or from a phone. Picture answers come from an AI call that has no tools.
 - Tests: 215 pass. Not run on real hardware: the laptop camera and the screenshot need macOS permissions that only you can give (see TODO).
+
+## Step 7: voice lock, face unlock and PIN
+
+- Done: voice lock (SpeechBrain ECAPA voice print), face unlock (OpenCV YuNet and SFace), PIN with lock-out after five wrong tries, enrolment from the Security screen, and the face or PIN check before deleting.
+- Tests: 232 pass. With the real models on this laptop: the enrolled voice passes and other voices are rejected, and the enrolled face matches while a different face and an empty picture do not.

@@ -61,3 +61,14 @@ One line for each choice the plan left open. The plan is `full-project.md`; sect
 - A request that comes through a proxy on the laptop (such as `tailscale serve`) is treated as a phone, not as the laptop.
 - On the laptop, replies are spoken by the laptop speakers. On a phone, each sentence is sent to the phone as sound and played there.
 - Turning phone access on or off needs a restart.
+
+## Voice lock, face unlock, PIN
+
+- Voice lock: SpeechBrain `spkrec-ecapa-voxceleb`. The saved voice print is the average of five sample sentences. A command passes when its similarity is at least 0.35 (the "Strictness" slider on the Security screen).
+- The voice lock uses the whole command, not only the first second: one second of speech is too little to compare reliably.
+- Answers shorter than 1.5 seconds ("yes", "haan") cannot be compared reliably, so they are accepted only within 60 seconds of a command that passed the voice check on the same device.
+- The speaker model is loaded only after a voice print exists, to save memory on 8 GB.
+- Face unlock: OpenCV's YuNet (find the face) and SFace (compare it). No extra library and no compiling. Three photos are enrolled; only the numbers are stored, never the photos.
+- A correct PIN unlocks that one device for 10 minutes. Five wrong PINs lock the PIN for 5 minutes.
+- Before a sensitive action: on the laptop the face is checked if a face is enrolled; on a phone the PIN must have been typed if a PIN is set.
+- Until you enrol a voice, the voice lock does nothing, so the assistant works out of the box.

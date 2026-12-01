@@ -715,7 +715,9 @@ async function loadSecurity() {
   await run(async () => {
     store.info = await api("/api/state");
     renderSecurity();
-    const [devices, activity] = await Promise.all([api("/api/security/devices"), api("/api/activity")]);
+    const [devices, activity, data] = await Promise.all([
+      api("/api/security/devices"), api("/api/activity"), api("/api/settings")]);
+    $("set-voice_threshold").value = data.settings.voice_threshold;
     renderDevices(devices);
     $("log-body").innerHTML = activity.actions.map((row) => `
       <tr>
@@ -936,7 +938,7 @@ document.querySelectorAll(".segmented").forEach((group) => {
 for (const key of ["voice_en", "voice_hi"]) {
   $(`set-${key}`).addEventListener("change", (event) => saveSetting(key, event.target.value));
 }
-for (const key of ["voice_speed", "wake_sensitivity"]) {
+for (const key of ["voice_speed", "wake_sensitivity", "voice_threshold"]) {
   $(`set-${key}`).addEventListener("change", (event) => saveSetting(key, Number(event.target.value)));
 }
 for (const key of ["wake_enabled", "phone_access", "voice_lock", "face_unlock", "private_mode"]) {

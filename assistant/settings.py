@@ -29,7 +29,7 @@ DEFAULTS: dict[str, object] = {
     "wake_sensitivity": 0.5,
     # Voice lock and face unlock (they only work after enrolment).
     "voice_lock": True,
-    "voice_threshold": 0.30,
+    "voice_threshold": 0.35,
     "face_unlock": True,
     # Speech model size. Empty means "pick by hardware".
     "stt_model": "",

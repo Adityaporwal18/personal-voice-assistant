@@ -15,6 +15,8 @@ PIN_PATTERN = re.compile(r"^\d{4,6}$")
 MAX_WRONG_PINS = 5
 PIN_LOCK_SECONDS = 5 * 60
 UNLOCK_SECONDS = 10 * 60
+SHORT_SPEECH_SECONDS = 1.5      # shorter speech cannot be compared reliably
+RECENT_SECONDS = 60             # how long a passed voice check covers a short answer
 
 
 class SecurityError(ValueError):
@@ -29,6 +31,7 @@ class Security:
         self.voice = None   # set by the app when the voice lock model is ready
         self.face = None    # set by the app when face unlock is ready
         self._unlocked_until: dict[str, float] = {}
+        self._voice_ok_at: dict[str, float] = {}     # when each device last passed the voice check
         self._wrong_pins = 0
         self._pin_locked_until = 0.0
 
@@ -81,8 +84,16 @@ class Security:
         """Is this the owner's voice? A PIN-unlocked device is always allowed."""
         if not self.voice_lock_active() or self.is_unlocked(device):
             return True, 1.0
+        # One or two words ("yes", "haan") are too short to compare reliably.
+        # They are accepted only right after a command that passed the check.
+        short = len(audio) < SHORT_SPEECH_SECONDS * 16000
+        if short and time.time() - self._voice_ok_at.get(device, 0) < RECENT_SECONDS:
+            return True, 1.0
         score = self.voice.score(audio)
-        return score >= float(self._settings.get("voice_threshold")), score
+        allowed = score >= float(self._settings.get("voice_threshold"))
+        if allowed:
+            self._voice_ok_at[device] = time.time()
+        return allowed, score
 
     # --- face unlock -------------------------------------------------------
 
