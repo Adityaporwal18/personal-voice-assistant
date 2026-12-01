@@ -153,6 +153,63 @@ def quit_app(real_name: str) -> None:
     osascript(["on run argv", "tell application (item 1 of argv) to quit", "end run"], real_name)
 
 
+# --- what is in front, and the clipboard ---------------------------------------
+
+SAFE_NAME = re.compile(r"[^\w .+&()'-]", re.UNICODE)
+
+
+def active_app() -> str:
+    """The name of the app the user is looking at. "" if it cannot be found.
+
+    "lsappinfo" is a small macOS tool that needs no permission and answers
+    in a few hundredths of a second.
+    """
+    if not IS_MAC:
+        return ""
+    try:
+        front = run(["lsappinfo", "front"], timeout=2)
+        info = run(["lsappinfo", "info", "-only", "name", front], timeout=2)
+    except ActionError:
+        return ""
+    name = info.split("=", 1)[-1].strip().strip('"') if "=" in info else ""
+    return SAFE_NAME.sub("", name)[:40].strip()
+
+
+def window_title() -> str:
+    """The title of the window in front. "" when macOS has not allowed reading it.
+
+    This needs the Accessibility permission for the terminal app. It is asked
+    with a short time limit, so a missing permission never holds up a command.
+    The title is text from outside (a web page chooses its own title), so it
+    is only ever shown or given to an AI call that has no tools.
+    """
+    if not IS_MAC:
+        return ""
+    try:
+        title = run(["osascript", "-e",
+                     'tell application "System Events" to tell (first application process '
+                     "whose frontmost is true) to get name of front window"], timeout=1.5)
+    except ActionError:
+        return ""
+    return " ".join(title.split())[:120]
+
+
+def clipboard_text() -> str:
+    """The text that was last copied."""
+    require_mac()
+    return run(["pbpaste"], timeout=3)
+
+
+def press_save() -> None:
+    """Press Command+S in the app in front (needs the Accessibility permission)."""
+    try:
+        osascript(['tell application "System Events" to keystroke "s" using command down'])
+    except ActionError as exc:
+        raise ActionError(
+            "I could not press Save. Allow Accessibility for your terminal app in System "
+            "Settings, Privacy and Security, Accessibility.") from exc
+
+
 # --- volume --------------------------------------------------------------
 
 def get_volume() -> int:

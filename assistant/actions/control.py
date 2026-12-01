@@ -46,6 +46,37 @@ def forget_fact(ctx, about: str) -> ActionResult:
     raise ActionError("That fact is already gone.")
 
 
+CLIPBOARD_CHARS = 3500
+
+
+@action("read_clipboard", GROUP,
+        "Get the text the user last copied, to summarise it, translate it, explain it or "
+        "read it out. Use only when the user asks about 'what I copied', 'the clipboard' or "
+        "'jo maine copy kiya'. Say in 'task' what to do with it.",
+        params={"task": {"type": "string", "enum": ["summarise", "translate", "explain", "read"]},
+                "language": {"type": "string", "maxLength": 30,
+                             "description": "For translate: the language to translate into"}},
+        required=["task"],
+        describe=lambda a: f"{a.get('task', 'read')} what you copied",
+        external=True, readonly=True)
+def read_clipboard(ctx, task: str, language: str | None = None) -> ActionResult:
+    from . import laptop
+
+    if not ctx.source.local:
+        raise ActionError("The clipboard is the laptop's. Ask from the laptop itself.")
+    text = laptop.clipboard_text().strip()
+    if not text:
+        raise ActionError("Nothing is copied right now, or it is not text.")
+    cut = len(text) > CLIPBOARD_CHARS
+    todo = {"summarise": "Summarise this text in a few spoken sentences.",
+            "translate": f"Translate this text into {language or 'Hindi'}.",
+            "explain": "Explain this text simply.",
+            "read": "Read this text out as it is."}[task]
+    data = {"what_to_do": todo, "copied_text": text[:CLIPBOARD_CHARS],
+            "note": "Only the first part is here, the copied text is longer." if cut else ""}
+    return ActionResult(True, f"Read {len(text)} characters from the clipboard.", data)
+
+
 def publish_settings(core) -> None:
     """Tell the app that something shown on the Home screen has changed."""
     core.events.publish("settings", name=core.settings.name,

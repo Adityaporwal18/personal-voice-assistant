@@ -21,6 +21,17 @@ from assistant.db import Database
 from assistant.settings import Settings
 
 
+@pytest.fixture(autouse=True)
+def no_real_screen(monkeypatch):
+    """Tests never ask the real Mac which app is in front, or read the real clipboard."""
+    from assistant.actions import laptop
+
+    monkeypatch.setattr(laptop, "active_app", lambda: "")
+    monkeypatch.setattr(laptop, "window_title", lambda: "")
+    monkeypatch.setattr(laptop, "clipboard_text", lambda: "")
+    monkeypatch.setattr(laptop, "press_save", lambda: None)
+
+
 @pytest.fixture
 def data_dir(tmp_path, monkeypatch):
     folder = tmp_path / "data"

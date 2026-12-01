@@ -59,6 +59,9 @@ CASES = {
     "set_ai_mode": {"mode": "offline"},
     "set_private_mode": {"on": True},
     "set_silent_mode": {"on": True},
+    "save_current": {},
+    "active_window": {},
+    "read_clipboard": {"task": "summarise"},
 }
 
 SECTION_4 = [  # the 23 actions of section 4 of the plan (WhatsApp is left out of version 1)
@@ -79,6 +82,7 @@ def test_the_table_covers_every_action():
 def world(monkeypatch, tmp_path):
     """A fake laptop, fake web pages and a fake camera for the actions to use."""
     laptop = FakeLaptop(monkeypatch, tmp_path)
+    laptop.clipboard = "Remember to buy milk before Friday."
     resume = Path.home() / "Documents" / "old-resume.pdf"
     laptop.files = [resume]
     real_is_file = Path.is_file

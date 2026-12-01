@@ -40,6 +40,10 @@ def pretend_laptop() -> None:
     for name in ("open_app", "quit_app", "set_volume", "set_muted", "set_brightness",
                  "lock_screen", "open_path", "open_url", "move_to_trash", "notify"):
         setattr(laptop, name, nothing)
+    laptop.active_app = lambda: "Notes"
+    laptop.window_title = lambda: "Shopping list"
+    laptop.clipboard_text = lambda: "Remember to buy milk, bread and eggs before Friday."
+    laptop.press_save = nothing
     web.search_web = lambda query: [{"title": "Burj Khalifa", "link": "https://example.com",
                                      "text": "The Burj Khalifa in Dubai is 828 metres tall."}]
     web.http_get = _pretend_web

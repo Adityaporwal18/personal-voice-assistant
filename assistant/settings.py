@@ -68,6 +68,8 @@ DEFAULTS: dict[str, object] = {
     "phone_access": True,
     # How many past exchanges the brain sees.
     "memory_turns": 6,
+    # Tell the AI which app is in front, so "close this" and "save this" work.
+    "share_active_app": True,
     # Speed: start speech to text and the AI while the user pauses, before it
     # is certain that the command is finished. The work is thrown away if the
     # user goes on talking.

@@ -20,7 +20,9 @@ from .events import EventBus
 from .memory import Memory
 from .providers import Router, default_providers, is_online
 from .safety import Gate
+from .routines import Routines
 from .scheduler import Scheduler
+from .screen_context import ScreenContext
 from .security import Security
 from .settings import Settings
 from .understand import Corrections
@@ -54,6 +56,12 @@ class Core:
         self.security = Security(self.db, self.settings)
         self.gate = Gate(self)
         self.brain = Brain(self)
+
+        # Routines the user made in Settings ("start study mode").
+        self.routines = Routines(self.db)
+
+        # The app in front of the user ("close this", "save this").
+        self.screen = ScreenContext(self)
 
         # Reminders, alarms and timers. The checking thread starts with the server.
         self.scheduler = Scheduler(self)

@@ -412,7 +412,9 @@ class Brain:
     def _context(self) -> str:
         settings, memory = self.core.settings, self.core.memory
         return prompts.context_block(str(settings.get("home_city")),
-                                     [fact["text"] for fact in memory.facts()])
+                                     [fact["text"] for fact in memory.facts()],
+                                     front_app=self.core.screen.app(),
+                                     routines=self.core.routines.names())
 
     def _tools(self) -> list[dict]:
         disabled = set(self.core.settings.get("disabled_actions"))

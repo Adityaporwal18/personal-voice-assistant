@@ -288,6 +288,8 @@ class VoiceLoop:
             threading.Thread(target=self.player.play, args=(tone(WAKE_SOUND), 24000),
                              daemon=True).start()
         self.core.set_state("listening", LAPTOP)
+        # What the user is looking at right now ("close this", "save this").
+        threading.Thread(target=self.core.screen.note, daemon=True, name="front-app").start()
         self._talk.clear()
         self._cancel_listen.clear()
         # The Silero voice detector decides where speech starts and ends. Without

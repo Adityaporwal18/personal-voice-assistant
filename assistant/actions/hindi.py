@@ -56,6 +56,9 @@ DESCRIBE = {
     "set_silent_mode": lambda a: "बोलना बंद करना" if a["on"] else "फिर से बोलना",
     "set_ai_mode": lambda a: f"{_MODES.get(a['mode'], a['mode'])} मोड लगाना",
     "set_private_mode": lambda a: "प्राइवेट मोड चालू करना" if a["on"] else "प्राइवेट मोड बंद करना",
+    "save_current": lambda a: "सामने खुली चीज़ को सेव करना",
+    "active_window": lambda a: "देखना कि कौन सा ऐप सामने है",
+    "read_clipboard": lambda a: "आपने जो कॉपी किया है उसे पढ़ना",
 }
 
 

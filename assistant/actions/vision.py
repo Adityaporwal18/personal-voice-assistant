@@ -63,6 +63,14 @@ def screen_explain(ctx, question: str | None = None) -> ActionResult:
     from ..vision.screen import capture_screen
 
     jpeg = capture_screen()
-    answer = vision.ask_about_image(ctx.core, jpeg, question or "", "screen", ctx.source,
-                                    ctx.on_text)
+    # Which app and window this is helps to explain it. (This AI call has no
+    # tools, so text in a window title cannot start an action.)
+    front, title = ctx.core.screen.app(), ctx.core.screen.title()
+    about = question or ""
+    if front:
+        note = f"(The app in front is {front}" + (f', window "{title}"' if title else "") + ".)"
+        about = f"{about}\n{note}".strip()
+    answer = vision.ask_about_image(ctx.core, jpeg, about, "screen", ctx.source,
+                                    ctx.on_text, lang=vision.answer_lang(
+                                        ctx.core, question or "", ctx.source.device))
     return ActionResult(True, answer, speak=answer)

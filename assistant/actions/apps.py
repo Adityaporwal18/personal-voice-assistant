@@ -13,6 +13,13 @@ GROUP = "Apps and system"
 
 def _resolve_app(ctx, args: dict) -> dict:
     """Turn a spoken app name into the real name of an installed app."""
+    screen = ctx.core.screen
+    if screen.is_this(args["app"]):
+        # "Close this": the app the user is looking at.
+        front = screen.app()
+        if not front:
+            raise ActionError("I cannot tell which app is in front. Say its name.")
+        return {**args, "app": front}
     matches = laptop.match_apps(args["app"])
     if not matches:
         raise ActionError(f"I could not find an app called {args['app']} on this laptop.")
@@ -23,6 +30,8 @@ def _resolve_app(ctx, args: dict) -> dict:
 
 
 def _resolve_running_app(ctx, args: dict) -> dict:
+    if ctx.core.screen.is_this(args["app"]) and ctx.core.screen.app():
+        return {**args, "app": ctx.core.screen.app()}     # it is in front, so it is open
     args = _resolve_app(ctx, args)
     if not laptop.app_is_running(args["app"]):
         raise ActionError(f"{args['app']} is not open.")
@@ -30,7 +39,8 @@ def _resolve_running_app(ctx, args: dict) -> dict:
 
 
 APP_PARAM = {"app": {"type": "string", "maxLength": 60,
-                     "description": "The app's usual English name, such as Google Chrome, Notes or Spotify"}}
+                     "description": "The app's usual English name, such as Google Chrome, Notes or "
+                                    "Spotify. For 'this app', give the app in front from the context."}}
 
 
 @action("open_app", GROUP,
@@ -122,6 +132,29 @@ def take_screenshot(ctx) -> ActionResult:
     return ActionResult(True, "Saved a screenshot in the screenshots folder.",
                         {"file": path.name}, ui={"screenshot": path.name},
                         hi="स्क्रीनशॉट ले लिया है। वह screenshots फ़ोल्डर में है।")
+
+
+@action("save_current", GROUP,
+        "Save the document that is open in the app in front (the same as pressing Command+S). "
+        "Use for 'save this' or 'isko save kar do'.",
+        describe=lambda a: "save what is open in the app in front")
+def save_current(ctx) -> ActionResult:
+    front = ctx.core.screen.note() or "the app in front"
+    laptop.press_save()
+    return ActionResult(True, f"Pressed Save in {front}.", hi=f"{front} में Save दबा दिया है।")
+
+
+@action("active_window", GROUP,
+        "Tell which app and window are in front on the laptop. Use for 'which app is this?' "
+        "or 'what am I looking at?'. To explain what is shown, use screen_explain instead.",
+        describe=lambda a: "check which app is in front", external=True, readonly=True)
+def active_window(ctx) -> ActionResult:
+    front = ctx.core.screen.note()
+    if not front:
+        raise ActionError("I cannot tell which app is in front on this system.")
+    title = ctx.core.screen.title()
+    data = {"app": front, "window_title": title or "(not readable: allow Accessibility)"}
+    return ActionResult(True, f"{front} is in front.", data)
 
 
 @action("battery_status", GROUP,

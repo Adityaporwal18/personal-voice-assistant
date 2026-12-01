@@ -48,6 +48,13 @@ class FakeLaptop:
         monkeypatch.setattr(laptop, "open_url", record("open_url"))
         monkeypatch.setattr(laptop, "move_to_trash", record("move_to_trash"))
         monkeypatch.setattr(laptop, "notify", record("notify"))
+        self.front_app = "Notes"
+        self.title = "Shopping list"
+        self.clipboard = ""
+        monkeypatch.setattr(laptop, "active_app", lambda: self.front_app)
+        monkeypatch.setattr(laptop, "window_title", lambda: self.title)
+        monkeypatch.setattr(laptop, "clipboard_text", lambda: self.clipboard)
+        monkeypatch.setattr(laptop, "press_save", record("press_save"))
 
     def _set_volume(self, level):
         self.volume = level
