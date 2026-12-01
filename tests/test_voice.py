@@ -198,7 +198,7 @@ def test_recording_from_the_microphone(data_dir):
     audio = loop._record()
     assert audio is not None and audio.dtype == np.float32 and len(audio) > 8 * FRAME
     assert any(e["type"] == "level" for e in events)
-    assert len(loop.player.played) == 1          # the wake sound
+    assert any(e["type"] == "wake" for e in events)      # the app plays the wake sound
 
 
 def test_silence_after_the_wake_phrase_goes_back_to_idle(data_dir):
@@ -249,7 +249,100 @@ def test_a_strangers_voice_stops_before_speech_to_text(data_dir):
     assert core.log.recent()[0]["status"] == "blocked"
 
 
+# --- wake phrase and push-to-talk ----------------------------------------------------
+
+class FakeWake:
+    """Says "wake" on the first loud frame, and "stop" when asked to listen for stop."""
+
+    def __init__(self, stop_after_frames=None):
+        self.sensitivity = 0.5
+        self.fed = 0
+        self._stop_after = stop_after_frames
+
+    def feed(self, frame, stop_only=False):
+        self.fed += 1
+        if stop_only:
+            return "stop" if self._stop_after is not None and self.fed >= self._stop_after else None
+        return "wake" if np.abs(frame).max() > 1000 else None
+
+
+def test_wake_phrase_starts_listening(data_dir):
+    core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(5) + loud(1)))
+    loop.wake = FakeWake()
+    assert loop._wait_for_trigger() is True
+
+
+def test_wake_phrase_can_be_switched_off(data_dir):
+    core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(3) + loud(3)))
+    loop.wake = FakeWake()
+    core.settings.set("wake_enabled", False)
+    threading.Timer(0.15, lambda: setattr(loop, "_running", False)).start()
+    assert loop._wait_for_trigger() is False and loop.wake.fed == 0
+
+
+def test_push_to_talk_works_without_the_wake_phrase(data_dir):
+    core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(50)))
+    loop.push_to_talk()
+    assert loop._wait_for_trigger() is True
+
+
+def test_silent_room_does_not_run_the_spotter(data_dir):
+    core, loop, _ = make_loop(data_dir, mic=FakeMic(quiet(60)))
+    loop.wake = FakeWake()
+    loop._noise = 30.0
+    threading.Timer(0.3, lambda: setattr(loop, "_running", False)).start()
+    loop._wait_for_trigger()
+    assert loop.wake.fed <= 13
+
+
+def test_saying_the_name_and_stop_cuts_the_reply_off(data_dir):
+    long_reply = " ".join(f"This is sentence number {n}." for n in range(30))
+    player = FakePlayer(seconds_per_sound=0.05)
+    core, loop, events = make_loop(data_dir, heard="tell me a story",
+                                   decide=Decision(text=long_reply), player=player,
+                                   mic=FakeMic(quiet(200)))
+    loop.wake = FakeWake(stop_after_frames=3)
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert len(player.played) < 30
+    assert any(e["type"] == "stopped" for e in events)
+
+
 # --- the real models (only when downloaded) ----------------------------------------
+
+@pytest.mark.slow
+@pytest.mark.skipif(not (models.status()["Wake phrase (Vosk)"] and models.status()["Voice (Kokoro)"]),
+                    reason="wake or voice model is not downloaded")
+def test_real_wake_phrase(settings):
+    from assistant.audio.tts import Speaker
+    from assistant.audio.wake import WakeListener
+
+    speaker = Speaker(settings)
+    speaker.load()
+    wake = WakeListener("Assistant")
+    wake.load()
+
+    def hear(text, stop_only=False):
+        samples, rate = speaker.synth(text)
+        audio = np.concatenate([np.zeros(4800, np.float32), resample(samples, rate),
+                                np.zeros(9600, np.float32)])
+        pcm = (audio * 32767).astype(np.int16)
+        found = [wake.feed(pcm[i:i + FRAME], stop_only) for i in range(0, len(pcm) - FRAME, FRAME)]
+        wake._recognizer.Reset()
+        return [f for f in found if f]
+
+    assert hear("Hey assistant.") == ["wake"]
+    assert hear("Open Chrome and play some music please.") == []
+    assert hear("I was talking to my assistant about the weather.") == []
+    assert hear("Assistant stop.", stop_only=True) == ["stop"]
+    assert hear("The weather today is sunny.", stop_only=True) == []
+
+    # A new name needs no training, and the default phrase keeps working.
+    assert wake.set_name("Orion") == []
+    assert hear("Hey Orion.") == ["wake"]
+    assert hear("Hey assistant.") == ["wake"]
+    assert wake.set_name("Xqzvbk") == ["xqzvbk"]         # not a word it knows
+    assert hear("Hey assistant.") == ["wake"]
+
 
 @pytest.mark.slow
 @pytest.mark.skipif(not (models.status()["Speech (Whisper)"] and models.status()["Voice (Kokoro)"]),

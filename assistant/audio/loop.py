@@ -94,6 +94,7 @@ class VoiceLoop:
         if self._follow_up:
             self._follow_up = False
             return True
+        quiet_frames = 0
         while self._running:
             if self._talk.is_set():
                 self._talk.clear()
@@ -105,7 +106,14 @@ class VoiceLoop:
             level = loudness(frame)
             if level < self._noise * 2.5:
                 self._noise = 0.95 * self._noise + 0.05 * max(level, 40.0)
+                quiet_frames += 1
+            else:
+                quiet_frames = 0
             if self.wake and self.core.settings.get("wake_enabled"):
+                # In a silent room the spotter is not run at all, to save battery.
+                if quiet_frames > 12:
+                    continue
+                self.wake.sensitivity = float(self.core.settings.get("wake_sensitivity"))
                 if self.wake.feed(frame) == "wake":
                     return True
         return False
@@ -113,12 +121,14 @@ class VoiceLoop:
     def _record(self) -> np.ndarray | None:
         """Record one command. Returns float samples, or None if nobody spoke."""
         self.core.events.publish("wake")
-        self.player.play(tone(WAKE_SOUND), 24000)
-        self.mic.drain()                      # do not record our own beep
+        # The wake sound plays while recording has already begun, so a command
+        # spoken right after the wake phrase is not cut off at the start.
+        threading.Thread(target=self.player.play, args=(tone(WAKE_SOUND), 24000),
+                         daemon=True).start()
         self._set_state("listening")
         self._talk.clear()
         self._stop_talking.clear()
-        endpointer = Endpointer(noise=self._noise)
+        endpointer = Endpointer(noise=self._noise, ignore_first=0.35)
         last_level = 0.0
         while self._running:
             frame = self.mic.read(timeout=0.5)

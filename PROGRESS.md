@@ -11,3 +11,13 @@ Two lines per build step (the steps are the build order in section 11 of the pla
 
 - Done: the action registry (allowlist), the safety gate, the payment blocklist, yes/no confirmation read in code, the encrypted action log, the brain, a terminal chat, and the first actions (apps, volume, brightness, lock, screenshot, battery, web, files).
 - Tests: 148 pass. Unknown actions and payment apps and sites are refused, close and delete wait for "yes", and text from a web page cannot start an action. The real macOS layer was checked with read-only calls.
+
+## Step 3: voice loop
+
+- Done: microphone and speaker I/O, end-of-speech detection, Whisper speech to text, Kokoro voice, replies spoken sentence by sentence while they are still being written, and the stop command.
+- Tests: 166 pass, including a real round trip on this laptop (Kokoro speaks a command in English and in Hindi, Whisper writes it down correctly). Measured: speech to text about 1.2 to 1.7 s, first spoken sentence about 0.7 to 1.2 s.
+
+## Step 4: wake phrase and push-to-talk
+
+- Done: "Hey Assistant" detection with Vosk limited to the wake and stop phrases, custom names with no training, push-to-talk, and "<name> stop" while the assistant is speaking.
+- Tests: 172 pass. On real speech the spotter wakes on "Hey assistant" and "Hey Orion", ignores ordinary sentences, and hears "assistant stop".

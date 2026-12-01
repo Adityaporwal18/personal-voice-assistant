@@ -36,3 +36,16 @@ One line for each choice the plan left open. The plan is `full-project.md`; sect
 - App names are matched against the apps really installed on the laptop, so the AI cannot pass anything else to the "open" command.
 - Notes and screenshots are saved in `data/notes` and `data/screenshots` inside the project.
 - Web search uses DuckDuckGo (`ddgs`), weather uses Open-Meteo, news uses Google News RSS. None of them needs a key.
+
+## Voice
+
+- Speech to text: Whisper `small` through faster-whisper. Whisper's language guess was wrong on short commands in tests, so the sound is encoded once and written out as both English and Hindi, and the version the model is more sure of is kept. When the guess is very clear (95% English or 90% Hindi) only that language is written out.
+- The Hinglish models named in the plan (Shunya Labs, Trelis) are Whisper medium and large. They are too heavy for 8 GB, so the plan's "small Whisper model" rule applies. `scripts/convert_hinglish_model.py` converts one for a laptop with 16 GB or a GPU, and the app uses it when `models/whisper-hinglish` exists.
+- Hindi and Hinglish replies are written in Devanagari, so the Hindi voice can read them. English words inside them are spoken correctly because the phonemizer runs with language-switch markers removed.
+- Voice: Kokoro through `kokoro-onnx` (no PyTorch needed for speech). Default voices: `af_heart` (English) and `hf_alpha` (Hindi). Both can be changed in Settings.
+- End of speech is found from loudness: recording stops after 0.9 seconds of quiet, or after 15 seconds.
+- The wake sound plays while recording has already started, so a command said straight after the wake phrase is not cut.
+- Wake phrase: "hey <name>" with Vosk. The default "hey assistant" always works, even after a rename. A name with a word Vosk does not know is reported, and push-to-talk still works.
+- In a silent room the wake spotter is not run at all (saves battery).
+- Push-to-talk is the mic button or the Space key in the app. A system-wide hotkey needs the macOS Input Monitoring permission and is left for later.
+- The stop command is "<name> stop" or "hey <name> stop" while it speaks, plus a Stop button and the Escape key in the app.
