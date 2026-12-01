@@ -125,6 +125,8 @@ def main() -> int:
         if mode == "offline" and ollama is not None:
             ollama.start_server()
             ollama.preload()
+            took = core.brain.warm_offline()      # as the app does at start in this mode
+            print(f"  (the offline model read its instructions once: {took:.0f} s, done at start)")
         ready = [r["label"] for r in core.router.status() if r["in_mode"] and r["configured"]]
         print(f"\n=== {mode.upper()} mode ({', '.join(ready) or 'no service ready'}) ===")
         print(f"  {'command':<30} {'heard by':<7} {'AI':<7} early  AI    sound | "

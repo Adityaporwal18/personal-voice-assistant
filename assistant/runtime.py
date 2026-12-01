@@ -30,6 +30,7 @@ class Runtime:
         self.loaded = threading.Event()
         self.hotkey = None         # the helper for the system-wide mute hotkey
         self.warm = False          # True once every model has run once
+        self.offline_warm = False  # True once the offline AI model has read its instructions
         self.warm_seconds = 0.0
 
     def start(self, voice: bool = True) -> None:
@@ -167,12 +168,17 @@ class Runtime:
         if voice is not None and voice.enrolled():
             self._quietly(lambda: voice.embed(np.random.default_rng(0).normal(
                 0, 0.05, 16000).astype(np.float32)))
+        self.warm = True
+        self.warm_seconds = round(time.time() - started, 1)
         if self.offline_first():
+            # The offline model answers in this mode. Reading its instructions
+            # once takes about half a minute, so it happens after the rest is
+            # ready, and the app can already be used meanwhile.
             ollama = self.core.router.providers.get("ollama")
             if ollama is not None and hasattr(ollama, "preload"):
                 self._quietly(ollama.preload)
-        self.warm = True
-        self.warm_seconds = round(time.time() - started, 1)
+            self._quietly(self.core.brain.warm_offline)
+            self.offline_warm = True
 
     def offline_first(self) -> bool:
         """True when the offline AI model is the one that will answer.
@@ -215,6 +221,7 @@ class Runtime:
         return {
             "loading": not self.loaded.is_set(),
             "warm": self.warm,
+            "offline_warm": self.offline_warm,
             "warm_seconds": self.warm_seconds,
             "voice": bool(self.speaker and self.speaker.ready()),
             "speech": bool(self.transcriber and self.transcriber.ready()),

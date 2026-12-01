@@ -636,7 +636,7 @@ function renderActivity() {
       stt: turn.meta?.stt || null, timing: reply?.meta?.timing || null,
       understood: turn.meta?.understood || "",
       device: devices[turn.device] || turn.device,
-      actions: actions.filter((a) => a.device === turn.device && a.ts >= turn.ts - 0.5 && a.ts < end)
+      actions: actions.filter((a) => a.device === turn.device && a.ts >= turn.ts && a.ts < end)
         .sort((a, b) => a.ts - b.ts),
     });
   });

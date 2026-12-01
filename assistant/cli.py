@@ -105,6 +105,10 @@ def main(argv: list[str] | None = None) -> int:
         from .setup import run_setup
 
         return run_setup()
+    # One of the libraries starts a small helper process that prints a
+    # harmless "leaked semaphore" warning when the app leaves. Keep it quiet.
+    os.environ.setdefault("PYTHONWARNINGS", "ignore:resource_tracker:UserWarning")
+
     from .server.run import serve
 
     code = serve(voice=not args.no_voice, open_browser=not args.no_browser)

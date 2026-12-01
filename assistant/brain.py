@@ -156,6 +156,7 @@ class Brain:
         if not text:
             return Reply()
         with self._lock:
+            began = time.time()
             lang = language.detect(text)
             self.core.last_lang[source.device] = lang
             heard = text
@@ -187,7 +188,9 @@ class Brain:
             meta = {"stt": source.heard} if source.heard else {}
             if reply.understood:
                 meta["understood"] = reply.understood
-            memory.add_turn("user", heard, device=source.device, meta=meta or None)
+            # The command is filed under the moment it arrived, so that the
+            # actions it led to come after it on the Activity screen.
+            memory.add_turn("user", heard, device=source.device, meta=meta or None, ts=began)
             reply.turn_id = memory.add_turn("assistant", reply.text, reply.provider,
                                             source.device)
             return reply
@@ -230,6 +233,25 @@ class Brain:
                 and not ahead["decision"].failed and not ahead["decision"].hard:
             return ahead["decision"].text
         return ""
+
+    def warm_offline(self) -> float:
+        """Let the offline AI model read its long instructions once, ahead of time.
+
+        The model has to read the instructions and the whole action list
+        before its first answer. On this laptop that takes about 25 seconds.
+        After that it remembers them and answers in a few seconds. Returns
+        how long the reading took.
+        """
+        provider = self.core.router.providers.get("ollama")
+        if provider is None or not provider.configured():
+            return 0.0
+        started = time.time()
+        system, messages = self._prompt("hello")
+        try:
+            provider.pick_action(system, messages, self._tools())
+        except Exception:
+            return 0.0
+        return time.time() - started
 
     def _take_ahead(self, text: str, source: Source) -> tuple[Decision, str] | None:
         """The answer fetched during the pause, if it is for exactly this command."""

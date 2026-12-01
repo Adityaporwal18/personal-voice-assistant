@@ -49,10 +49,68 @@ Two lines per build step (the steps are the build order in section 11 of the pla
 
 # Improvement run
 
+Parts A, B and C were done in one run on 1 December 2026. Each item has its own commit.
+
 ## Part A: fixes
 
 - A1 Camera language: done. Camera and screen answers follow the last command's language, with an Auto / English / Hindi switch on the Camera screen. Real check: Claude read a test picture and answered in Hindi.
-- A2 Waiting times: done. 8 s for the first word, 1.5 s pause ends a command, 6 s follow-up listening, all three in Settings.
+- A2 Waiting times: done. 8 s for the first word, a 1.5 s pause ends a command, 6 s follow-up listening, all three in Settings.
 - A3 Be quiet: done. Echo cancellation, barge-in, stop words and silent mode with a mute sign. Real check on this laptop's speakers and microphone at full volume: a 19 s reply played without interrupting itself, and a second voice stopped it and was recorded.
 - A4 QR code: done. Checked in Chrome at laptop width, at 360 px and 300 px wide, and in a short window.
-- A5 Shutdown: done. Reproduced the hang (still running 8 s after Control+C while speaking), and after the fix the app stopped in 0.4 s in the same situation. Tests: 430 pass.
+- A5 Shutdown: done. Reproduced the hang (still running 8 s after Control+C while a reply was spoken). After the fix the app stopped in 0.4 s in the same situation, and the Quit button stopped the real app.
+
+## Part B: accuracy
+
+- B1 Wake name: done. "Hey", "Hi", "Okay" plus the name and the name alone, a second check with Whisper, training, a test button, a sensitivity slider and a log of mistakes. Real check with the real spotter and Whisper on computer-made speech in three voices: for the names Assistant, Orion and Jarvis, 18 of 18 wake phrases woke it and 27 of 27 other sentences did not. For a name the wake model does not know (Saathi), 12 of 12 phrases with "Hey", "Hi" or "Okay" woke it.
+- B2 Speech to text: done. Groq's Whisper large when online, the laptop's Whisper small otherwise, a word hint with every request, Silero for the start and end of speech, noise suppression, automatic gain and a level meter. Real check: Groq wrote Hindi and Hinglish test sentences correctly in about 0.4 s, where the laptop model made mistakes in most of them.
+- B3 Understanding: done. Name repair, both scripts, strict tool calls, honest "done", "did you mean", and "no, I meant" corrections.
+- B4 Voice lock: done. Up to 15 samples, the match score on screen, and the PIN after three failed checks. Real check with the real speaker model: the owner's voice passed and two other voices did not, also after a sample was added.
+- B5 Measuring: done. `tests/commands.yaml` (60 commands) and `scripts/accuracy_check.py`.
+
+### Accuracy before and after Part B
+
+How often the right action was picked, out of 60 commands (20 English, 20 Hindi in Hindi letters, 20 Hinglish). "Before" is the code at the end of Part A. "After" is the code at the end of Part B. Both were run on a frozen copy of the code with the same commands, a pretend laptop and the real AI services.
+
+| AI service (model) | Before: English | Hindi | Hinglish | All | After: English | Hindi | Hinglish | All |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Claude (claude-haiku-5-5) | 20/20 | 20/20 | 19/20 | 59/60 (98%) | 20/20 | 20/20 | 20/20 | 60/60 (100%) |
+| Gemini (gemini-3.5-flash-lite) | 20/20 | 20/20 | 20/20 | 60/60 (100%) | 20/20 | 20/20 | 20/20 | 60/60 (100%) |
+| Groq (gpt-oss-120b) | 19/20 | 20/20 | 18/20 | 57/60 (95%) | not measured | | | |
+| Ollama (bonsai-2:4b, offline) | 20/20 | 15/20 | 17/20 | 52/60 (87%) | 20/20 | 19/20 | 20/20 | 59/60 (98%) |
+
+With the right inputs as well (for example the right volume number): Claude 59 then 60, Gemini 60 then 60, Groq 57 before, Ollama 50 then 58.
+
+Notes on these numbers:
+
+- Groq "after" could not be measured. Its free plan allows 200,000 tokens a day, and the "before" run and a discarded run had used them. Run `python scripts/accuracy_check.py groq --label after` on another day.
+- Gemini's default model (`gemini-3.8-flash`) answered "high demand" all evening, so both Gemini runs used `gemini-3.5-flash-lite`.
+- One "after" run was thrown away. The first Hinglish examples I put into the AI's instructions were copied from the commands the offline model had got wrong, so most of them were test commands word for word, and the result (60 of 60 for Ollama) was not a fair test. The examples were replaced with different ones, a test now fails if a test command appears in the instructions, and the numbers above are from the run after that.
+- The 60 commands are typed text. They measure the choice of action, not speech to text.
+- The raw results are in `.cache/accuracy/` (not in git).
+
+## Part C: advanced features
+
+- C1 Speed: done. Models are run once at start and kept warm, the words show while you speak, work starts during the pause that ends a command, and stage times are in Activity.
+- C2 Multi-step: done. Up to three actions from one sentence, with the plan said first. Real check with Claude: "Open Chrome, search for the weather, and take a screenshot" gave the three actions in order.
+- C3 Context: done. "Close this", "save this", "what is this error", and the clipboard on request. Real check: the app in front and the clipboard were read on this Mac.
+- C4 Routines and briefing: done. Real check in the running app: a routine made in the Settings editor was started by a typed command, and the briefing gave the real weather for Kanpur and real headlines.
+- C5 Intruder alert: done. Tested with stand-ins for the camera and the speaker model.
+- C6 Reliability: done. Restarts, the health panel, spoken failure messages, the mute hotkey, and a backup model for Gemini. Real check in the running app: the health tests for the internet and all four AI services passed.
+
+### Speed, measured
+
+From the last word to the first sound of the reply, with the real voice detector, real speech to text, the real AI services and the real voice (`scripts/speed_check.py`: computer-made speech is fed in at normal speed and the speakers stay silent). The 1.5 s pause that ends a command is included.
+
+| AI mode | Typical | Slowest of six | What answered |
+| --- | --- | --- | --- |
+| Auto | 1.8 to 2.1 s | 3.3 s (the first command after start) | Groq Whisper, Claude |
+| Free only | 2.7 to 3.3 s | 4.3 s | Groq Whisper, Gemini backup model |
+| Offline only | 4.0 to 5.9 s | 5.9 s | Whisper on the laptop, Ollama |
+
+The target of 2.5 s is met with Claude and not in the other two modes.
+
+### The real app, end to end
+
+The finished app was started on a throwaway data folder with the microphone muted and silent mode on. All models were loaded and warm 11 s after start. In Chrome: the five screens, the health tests, the routine editor, typed commands in English and Hinglish answered by Claude, the Activity screen with stage times, and the Quit button. This run found a broken script in the web app (the page stayed on "Starting" since A5), which is fixed and now covered by two tests.
+
+Tests: 745 pass, 7 of them with the real models (Whisper, Kokoro, Vosk, Silero, SpeechBrain, OpenCV, and a real Control+C).

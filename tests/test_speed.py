@@ -227,6 +227,9 @@ def test_the_offline_model_is_preloaded_only_when_it_will_answer(data_dir, mode,
     providers["ollama"].preload = lambda: log.append("offline model")
     runtime.warm_up()
     assert (log == ["offline model"]) is expected
+    # In that case the model also reads its instructions once, ahead of the first command.
+    assert (providers["ollama"].count("pick_action") == 1) is expected
+    assert runtime.status()["offline_warm"] is expected
 
 
 def test_a_model_that_fails_to_warm_up_does_not_stop_the_start(data_dir):

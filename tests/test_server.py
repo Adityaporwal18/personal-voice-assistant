@@ -349,3 +349,34 @@ def test_every_element_the_script_looks_up_is_in_the_page():
     wanted = set(re.findall(r'\$\("([\w-]+)"\)', script))
     made_by_script = {"pair-link-0"}
     assert wanted - in_page - made_by_script == set()
+    # Every on/off setting in the script's list has its switch in the page.
+    switches = re.search(r"const SWITCHES = \[(.*?)\];", script, re.S).group(1)
+    for key in re.findall(r'"(\w+)"', switches):
+        assert f"set-{key}" in in_page, key
+    # Every slider and "segmented" switch in the page belongs to a real setting.
+    from assistant.settings import DEFAULTS
+
+    for key in re.findall(r'id="set-(\w+)"', page) + re.findall(r'data-setting="(\w+)"', page):
+        assert key in DEFAULTS, key
+
+
+def test_actions_are_filed_under_the_command_that_caused_them(data_dir, monkeypatch, tmp_path):
+    """On the Activity screen, an exchange shows the actions between its command and the next."""
+    import time
+
+    FakeLaptop(monkeypatch, tmp_path)
+
+    def decide(text):
+        return call("set_timer", minutes=1) if "timer" in text else call("open_app", app="chrome")
+
+    core, _ = make_core(data_dir, decide=decide)
+    core.brain.handle("open chrome")
+    time.sleep(0.02)
+    core.brain.handle("set a timer")
+    data = browser(core).get("/api/activity").json()
+    said = [t for t in data["turns"] if t["role"] == "user"]
+    for turn, expected in zip(said, ["open_app", "set_timer"]):
+        later = [t["ts"] for t in said if t["ts"] > turn["ts"]]
+        end = min(later) if later else float("inf")
+        mine = [a["action"] for a in data["actions"] if turn["ts"] <= a["ts"] < end]
+        assert mine == [expected], (turn["text"], mine)

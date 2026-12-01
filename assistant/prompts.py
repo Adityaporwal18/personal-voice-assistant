@@ -92,8 +92,9 @@ def results_message(context: str, user_text: str, already_said: str, outcomes: l
         body = body.replace("</action_result", "<\\/action_result")
         parts.append(f'<action_result action="{outcome.action}" status="{outcome.status}">\n'
                      f"{body}\n</action_result>\n")
-    parts.append("Now give the spoken reply for the user, in their language. Say plainly what "
-                 "was done, and what was not done and why.")
+    parts.append("Now give the spoken reply, in the user's language. Speak to the user directly "
+                 "(\"you\"), never about them (\"the user\"). Say plainly what was done, and "
+                 "what was not done and why. Do not explain your own reasoning.")
     return "\n".join(parts)
 
 

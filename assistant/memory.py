@@ -15,14 +15,15 @@ class Memory:
     # --- conversation ------------------------------------------------------
 
     def add_turn(self, role: str, text: str, provider: str = "", device: str = "",
-                 meta: dict | None = None) -> int:
+                 meta: dict | None = None, ts: float | None = None) -> int:
         """Save one thing that was said. "meta" holds small facts about it, such
-        as which speech engine heard it and how long each step took."""
+        as which speech engine heard it and how long each step took. "ts" is
+        when it was said, if that was earlier than now."""
         if not text:
             return 0
         return self._db.execute(
             "INSERT INTO turns (ts, role, text, provider, device, meta) VALUES (?, ?, ?, ?, ?, ?)",
-            (time.time(), role, self._db.cipher.enc(text), provider, device,
+            (ts or time.time(), role, self._db.cipher.enc(text), provider, device,
              json.dumps(meta) if meta else None),
         )
 

@@ -2,7 +2,7 @@
 
 A voice assistant that runs on your own laptop. You wake it with "Hey Assistant", speak in English, Hindi or Hinglish, and it answers in a natural voice. It can control the laptop, look through the camera, and be used from an Android phone.
 
-The full plan is in `full-project.md`. This is version 1, built from section 11 of that plan.
+The full plan is in `full-project.md`. This is version 1, built from section 11 of that plan, plus one improvement run (fixes, accuracy and advanced features). `PROGRESS.md` lists what was built and measured, and `DECISIONS.md` explains the choices.
 
 ## What you need
 
@@ -64,6 +64,7 @@ The first time, macOS asks for permissions. Allow them for your terminal app:
 | Camera | For "what is this?" and for face unlock |
 | Screen Recording | For screenshots and "what does this error say?" |
 | Automation | To close apps and move files to the Trash |
+| Accessibility | For "save this" (it presses Command+S) and to read the title of the window in front |
 
 If you miss a prompt, turn the permission on in System Settings, Privacy and Security.
 
@@ -75,10 +76,17 @@ python scripts/autostart.py on     # and "off" to undo it
 
 ## Talk to it
 
-- Say **"Hey Assistant"**, wait for the short sound, then say your command.
+- Say **"Hey Assistant"** (or "Hi Assistant", "Okay Assistant", or just "Assistant"), then say your command. You can also say both in one breath.
+- It waits 8 seconds for you to start, and a pause of 1.5 seconds ends the command. A short pause to think does not cut you off.
+- After its reply it keeps listening for 6 seconds, so a follow-up needs no wake phrase.
 - Or press the mic button, tap the orb, or press the Space key (push-to-talk).
 - Or type a command in the box.
-- To cut it off while it speaks, say **"Assistant, stop"**, press the Stop button, or press Escape.
+- To cut it off while it speaks, just **start talking**. You can also say "stop", "quiet", "chup", "bas" or "ruk jao", press the Stop button, or press Escape.
+- **Silent mode:** say "don't talk", "silent mode" or "mat bolo" and it answers in text only, until you say "you can talk" or "bolo".
+- **Mute the microphone** from anywhere with **Control+Option+M**. A badge on the Home screen shows it. While muted, nothing is heard, not even the wake phrase.
+- If it misheard you, say **"no, I meant ..."**. It does that instead, and remembers the correction for next time.
+
+All the waiting times, and the switches for these features, are in Settings.
 
 Some things to try:
 
@@ -96,6 +104,11 @@ Some things to try:
 | "Remember that my college is IIT Kanpur" | Saves a fact for later |
 | "Switch to free mode" | Stops using the paid service |
 | "Close Chrome" | Asks "yes or no" first, then closes it |
+| "Close this" / "Save this" | Works on the app you are looking at (closing asks first) |
+| "Open Chrome, search for the weather and take a screenshot" | Says the plan in one line, then does up to three things in order |
+| "Summarise what I copied" / "Translate what I copied to Hindi" | Reads the clipboard, only when you ask |
+| "Give me my briefing" | Weather, today's reminders, battery and three headlines |
+| "Start study mode" | Runs a routine you made in Settings |
 
 It replies in the language you used. Hindi and Hinglish replies are written in Devanagari so the Hindi voice can read them.
 
@@ -104,16 +117,16 @@ It replies in the language you used. Hindi and Hinglish replies are written in D
 | Screen | What is on it |
 | --- | --- |
 | Home | The orb, what you said, the reply, and what was done |
-| Activity | Every command and the action taken for it, with done, blocked or failed |
-| Camera | Live camera, a capture button, and the answer shown over the picture |
-| Security | Voice lock, face unlock, PIN, private mode, phones, and the action log |
-| Settings | Name, voices, language, wake phrase, AI provider, and on/off switches for every action |
+| Activity | Every command and the action taken for it, with done, blocked or failed. Also which speech engine heard it and how long each step took |
+| Camera | Live camera, a capture button, the answer shown over the picture, and an English / Hindi / Auto switch for the answer |
+| Security | Voice lock (with the match score), face unlock, PIN, private mode, intruder alerts, phones, and the action log |
+| Settings | Name, voices, language, speech to text, microphone, wake phrase (train and test it), listening times, AI provider, health, routines, and on/off switches for every action |
 
 ## Security
 
 Set these up on the **Security** screen, on the laptop itself.
 
-1. **Voice lock.** Press "Record a sample" five times and read the sentence shown each time. After that, only your voice can give commands.
+1. **Voice lock.** Press "Record a sample" five times and read the sentence shown each time. After that, only your voice can give commands. Later you can add up to 15 samples with "Add a sample" (from across the room, with a fan on), see the match score of the last check, try "Test my voice", and move the score needed to pass. Three failed checks in a row switch voice commands off until you type the PIN.
 2. **Face unlock.** Press "Take a photo" three times. Your face is then checked on the camera before a file or a remembered fact is deleted.
 3. **PIN.** Set a 4 to 6 digit PIN. Type it when your voice or face is not recognised (a cold, a noisy or dark room). It unlocks for 10 minutes.
 
@@ -126,9 +139,32 @@ What the assistant will never do:
 
 Everything it does or refuses is written to the action log with the time.
 
+**Intruder alerts.** When a voice or a face that is not yours tries a command, the sound and a photo from the laptop camera are kept, encrypted, on the laptop. They are shown on the Security screen of the laptop and of your paired phones, and never sent anywhere.
+
 **Private mode** (Security screen, or say "private mode on") uses only the offline AI on the laptop. Nothing you say goes to a cloud service until you turn it off.
 
 A voice lock can be fooled by a good recording of your voice. Treat it as a filter. The confirmation step, the face check and the PIN are what protect the risky actions.
+
+## What leaves the laptop
+
+| What | Where it goes | How to stop it |
+| --- | --- | --- |
+| The text of your command, the name of the app in front, and the facts you asked it to remember | The AI service that answers (Claude, Gemini or Groq) | Private mode, or Offline only mode. The app name alone: a switch in Settings |
+| The sound of your command | Groq's hosted Whisper, for better speech to text, in Auto and Free only mode | The "Use Groq's Whisper" switch in Settings, private mode, Offline only or Paid only mode |
+| A photo, when you ask about the camera or the screen | The AI service that can see | Private mode or Offline only mode |
+| What you copied | The AI service, only when you ask about what you copied | Do not ask |
+
+The wake phrase, the live transcript while you speak, the voice lock, face unlock, intruder alerts, the action log and all settings stay on the laptop.
+
+## Speed
+
+The assistant has to wait for 1.5 seconds of silence before it knows you have finished. It uses that time: after 0.3 seconds of silence it already starts the voice check, speech to text and the AI's choice, and throws the work away if you go on talking. Nothing is done on the laptop until the recording has really ended.
+
+Measured on this laptop, from your last word to the first sound of the reply (this includes the 1.5 second pause): about 2 seconds with Claude, about 3 seconds in Free only mode, about 5 seconds offline. `python scripts/speed_check.py` measures it again without using the speakers.
+
+## Routines
+
+In Settings, under Routines, give a routine a name and add steps (each step is one action with its inputs). Then say "start" and the name. Each step is checked like any other command, and a step that closes or deletes something still asks first.
 
 ## Which AI answers
 
@@ -184,7 +220,11 @@ The server only answers your own devices: addresses on your home network or on T
 
 Open **Settings**, type a new name, and press Save. Three things change: the wake phrase becomes "Hey" plus the new name, the assistant introduces itself with that name, and the app title changes.
 
-Names made of common English words work with no training (Orion, Jarvis, Zara, Friday). Names with two or three clear syllables work best. If the wake phrase cannot recognise a name, Settings says so, and "Hey Assistant" and push-to-talk keep working.
+Names made of common English words work with no training (Orion, Jarvis, Zara, Friday). Names with two or three clear syllables work best.
+
+If the wake model does not know a name, Settings says so. The name then still works after "Hey", "Hi" or "Okay", because the speech model checks it, but a little slower, and the name alone will not wake it. You can type how the name sounds in common English words to make it faster.
+
+In Settings, "Train my wake word" records you saying the wake phrase ten times and sets the level from that. "Test wake word" shows for 20 seconds what the listener hears and what it would do. The sensitivity slider trades speed against false wake-ups: at the low end every wake-up is checked a second time.
 
 ## Test it
 
@@ -192,7 +232,11 @@ Names made of common English words work with no training (Orion, Jarvis, Zara, F
 python -m pytest                 # everything (about 40 seconds)
 python -m pytest -m "not slow"   # skip the tests that load the real speech models
 python scripts/live_check.py     # asks your real AI services to pick every action (needs keys)
+python scripts/accuracy_check.py # 60 commands in English, Hindi and Hinglish, per AI service
+python scripts/speed_check.py    # time from your last word to the first sound, per AI mode
 ```
+
+`accuracy_check.py` needs about 260,000 tokens from each service. Groq's free plan gives 200,000 a day, so run Groq on its own day: `python scripts/accuracy_check.py groq`.
 
 There is also a text-only mode for quick tries without the microphone: `python -m assistant chat`.
 
@@ -203,8 +247,12 @@ The tests never touch your real files, apps or keys. `live_check.py` does call t
 | Problem | Try this |
 | --- | --- |
 | "No AI service is set up" | Paste at least one key into `.env` and restart |
-| It does not hear "Hey Assistant" | Check the Microphone permission. Raise the wake sensitivity in Settings. Push-to-talk always works |
-| It wakes up by itself | Lower the wake sensitivity, or pick a longer name |
+| It does not hear "Hey Assistant" | Look at the Health panel in Settings and press "Test" for the microphone. Check that the microphone is not muted (Control+Option+M). Use "Test wake word" to see what it hears, and "Train my wake word". Push-to-talk always works |
+| It wakes up by itself | Lower the wake sensitivity, or pick a longer name. Settings shows how often this happened |
+| It stops talking by itself | It heard something it took for you. Lower the speaker volume a little, or switch off "Stop talking when I start to speak" |
+| A recording does not end while a video is playing | Speak a little closer to the laptop: voices much quieter than yours are ignored |
+| Control+C does not stop it | One press stops it within 3 seconds. A second press stops it at once. There is also a Quit button in Settings |
+| Gemini says "high demand" | The app switches to a second Gemini model by itself for ten minutes. You can set both in `.env` (`GEMINI_MODEL`, `GEMINI_BACKUP_MODEL`) |
 | Hinglish is misheard | Set "Language you speak" to Hindi / Hinglish in Settings. Add names and apps it gets wrong under "Words it should know". The transcript on the Home screen shows what it heard |
 | Your own voice is refused | Lower "Strictness" on the Security screen, or record the samples again in the room you normally use |
 | Replies are slow | Make sure the mode is Auto. The first reply after start is slower while the models load |
@@ -222,8 +270,11 @@ The tests never touch your real files, apps or keys. `live_check.py` does call t
 | `assistant/actions/` | The allowed actions. `laptop.py` is the only file that talks to macOS |
 | `assistant/safety.py`, `blocklist.py` | The gate every action passes, and the payment blocklist |
 | `assistant/brain.py` | Turns one command into a reply and actions |
-| `assistant/audio/` | Microphone, speech to text, voice, wake phrase, the voice loop |
-| `assistant/security/` | Voice lock, face unlock, PIN, phone tokens |
+| `assistant/understand.py` | Expected words, name repair, and corrections you taught |
+| `assistant/routines.py`, `screen_context.py`, `health.py`, `hotkey.py` | Routines, the app in front, the health checks, the mute hotkey |
+| `assistant/audio/` | Microphone, cleaning (echo, noise, gain), voice detector, speech to text, voice, wake phrase, the voice loop |
+| `assistant/security/` | Voice lock, face unlock, PIN, phone tokens, intruder alerts |
+| `tests/commands.yaml` | The 60 commands of the accuracy check |
 | `assistant/server/`, `assistant/web/` | The backend and the app |
 | `data/` | Your database, notes and screenshots (encrypted where private, never committed) |
 | `models/` | Downloaded AI models (never committed) |
@@ -233,4 +284,4 @@ The tests never touch your real files, apps or keys. `live_check.py` does call t
 
 ## Not in version 1
 
-WhatsApp messages, the Flutter app, the EC2 relay, a trained wake word (openWakeWord), a system-wide hotkey, and laptop control on Windows or Linux. They are listed in `TODO.md`.
+WhatsApp messages, the Flutter app, the EC2 relay, a trained wake word (openWakeWord), a system-wide push-to-talk hotkey, and laptop control on Windows or Linux. They are listed in `TODO.md`.
