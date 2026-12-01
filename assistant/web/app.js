@@ -798,14 +798,64 @@ $("pair-form").addEventListener("submit", async (event) => {
   const result = await run(() => api("/api/security/devices", { method: "POST", body: { name } }));
   if (!result) return;
   $("pair-name").value = "";
-  const box = $("pair-result");
-  box.innerHTML = `${result.qr}<div>
-    <p>Scan this with the phone camera. The phone and the laptop must be on the same Wi-Fi (or on Tailscale).</p>
-    <p class="hint">The first time, the phone warns about the certificate because it is made by this laptop. Choose "Advanced", then "Proceed". This code is shown only once.</p>
-    ${result.links.map((link) => `<code>${esc(link)}</code>`).join("<br>")}
-  </div>`;
-  box.hidden = false;
+  showPairing(result);
   loadSecurity();
+});
+
+// The "Add a phone" dialog: the QR code, and the same link and code as text.
+function showPairing(result) {
+  $("pair-title").textContent = `Add ${result.name || "a phone"}`;
+  $("pair-qr").innerHTML = result.qr;       // an SVG made by the laptop backend
+  $("pair-links").innerHTML = result.links.map((link, index) => `
+    <div class="copy-row">
+      <div><small>${index === 0 ? "Pairing link (this is what the QR code holds)" : "Other address for the same phone"}</small><code id="pair-link-${index}">${esc(link)}</code></div>
+      <button type="button" class="btn" data-copy="pair-link-${index}">Copy</button>
+    </div>`).join("");
+  $("pair-code").textContent = result.code;
+  $("pair-dialog").showModal();
+  $("pair-dialog").scrollTop = 0;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Older browsers, or a page that is not allowed to use the clipboard.
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    $("pair-dialog").append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
+
+$("pair-dialog").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-copy]");
+  if (!button) return;
+  const ok = await copyText($(button.dataset.copy).textContent);
+  button.textContent = ok ? "Copied" : "Select and copy";
+  setTimeout(() => { button.textContent = "Copy"; }, 1600);
+});
+$("pair-done").addEventListener("click", () => $("pair-dialog").close());
+$("pair-dialog").addEventListener("close", () => {
+  // The link and code are secrets: do not leave them in the page.
+  $("pair-qr").innerHTML = "";
+  $("pair-links").innerHTML = "";
+  $("pair-code").textContent = "";
+});
+
+// A phone that could not scan the QR code can paste the pairing code instead.
+$("gate-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const code = $("gate-code").value.trim().split("#token=").pop();
+  if (!code) return;
+  localStorage.setItem("token", code);
+  location.reload();
 });
 
 $("voice-record").addEventListener("click", async () => {

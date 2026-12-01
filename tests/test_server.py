@@ -253,6 +253,15 @@ def test_pairing_gives_a_link_and_a_code_and_can_be_undone(core):
     app = create_app(core)
     phone, pairing = pair_phone(core, app)
     assert pairing["links"][0].startswith("https://") and "<svg" in pairing["qr"]
+    # The QR picture can be scaled to any size: it has a viewBox and no fixed size.
+    svg = pairing["qr"].split(">", 1)[0]
+    assert "viewBox" in svg and "width=" not in svg and "height=" not in svg
+    # The white frame cameras need (4 squares on each side) is part of the picture.
+    side = int(svg.split('viewBox="0 0 ')[1].split()[0])
+    assert f'fill="#fff" d="M0 0h{side}v{side}h-{side}z"' in pairing["qr"]
+    # The same token is given as a code that can be pasted on the phone.
+    assert pairing["links"][0].endswith("#token=" + pairing["code"])
+    assert phone.headers["Authorization"] == f"Bearer {pairing['code']}"
     assert phone.get("/api/state").json()["device"]["name"] == "My phone"
     listed = browser(core, app=app).get("/api/security/devices").json()
     assert [d["name"] for d in listed["devices"]] == ["My phone"]
@@ -296,3 +305,18 @@ def test_a_phone_through_a_tailscale_proxy_is_not_the_laptop(core):
     laptop_token = browser(core, address="my-laptop.tail1234.ts.net", app=app)
     laptop_token.headers["X-Forwarded-For"] = "100.90.80.70"
     assert laptop_token.get("/api/state").json()["device"]["local"] is False
+
+
+def test_add_phone_dialog_is_in_the_page(core):
+    """The dialog scrolls, the QR code is a scalable square, and there are copy buttons."""
+    client = browser(core, token="")
+    page = client.get("/").text
+    assert '<dialog class="dialog" id="pair-dialog"' in page
+    assert 'id="pair-qr"' in page and 'data-copy="pair-code"' in page
+    assert 'id="gate-code"' in page                      # a phone can paste the code instead
+    css = client.get("/app.css").text
+    dialog = css.split(".dialog {")[1].split("}")[0]
+    assert "max-height: calc(100dvh - 24px)" in dialog and "overflow-y: auto" in dialog
+    qr = css.split(".qr {")[1].split("}")[0]
+    assert "width: min(280px, 100%)" in qr and "aspect-ratio: 1" in qr
+    assert "background: #ffffff" in qr and "padding: 10px" in qr

@@ -475,11 +475,14 @@ def create_app(core, runtime=None) -> FastAPI:
             raise HTTPException(409, "The laptop is not on a network.")
         device_id, token = core.security.devices.pair(body.name)
         links = [f"{base}/#token={token}" for base in bases]
-        qr = segno.make(links[0], error="m").svg_inline(scale=5, border=2, dark="#0b1016",
-                                                        light="#ffffff")
+        # The picture has no fixed size (only a viewBox), so the page can scale it
+        # to any screen without cutting it off. Four white squares of border all
+        # round are part of the QR standard: cameras need them.
+        qr = segno.make(links[0], error="m").svg_inline(omitsize=True, border=4,
+                                                        dark="#0b1016", light="#ffffff")
         core.log.add("pair_device", {"name": body.name}, "done", "phone paired",
                      device=who.device)
-        return {"id": device_id, "links": links, "qr": qr}
+        return {"id": device_id, "name": body.name, "links": links, "qr": qr, "code": token}
 
     @app.delete("/api/security/devices/{device_id}")
     def remove_device(device_id: str, who: Client = Depends(laptop_only)):

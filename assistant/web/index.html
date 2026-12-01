@@ -188,7 +188,6 @@
             <input type="text" id="pair-name" placeholder="Name, for example My phone" maxlength="40" aria-label="Phone name">
             <button class="btn primary" type="submit">Add a phone</button>
           </form>
-          <div class="pair-result" id="pair-result" hidden></div>
         </article>
 
         <article class="card wide">
@@ -313,10 +312,30 @@
 
   <div class="toast" id="toast" role="status" hidden></div>
 
+  <!-- Shown once, right after "Add a phone" -->
+  <dialog class="dialog" id="pair-dialog" aria-labelledby="pair-title">
+    <h1 id="pair-title">Add a phone</h1>
+    <p>Scan this with the phone camera. The phone and the laptop must be on the same Wi-Fi (or on Tailscale).</p>
+    <div class="qr" id="pair-qr" role="img" aria-label="QR code with the pairing link"></div>
+    <div class="copy-list" id="pair-links"></div>
+    <div class="copy-row">
+      <div><small>Pairing code (if the camera will not scan: open the link on the phone and paste this)</small><code id="pair-code"></code></div>
+      <button type="button" class="btn" data-copy="pair-code">Copy</button>
+    </div>
+    <p class="hint">The first time, the phone warns about the certificate because it is made by this laptop. Choose "Advanced", then "Proceed". The link and the code are shown only once, and they let that one phone in. You can remove the phone again under Devices.</p>
+    <div class="row dialog-actions">
+      <button type="button" class="btn primary" id="pair-done">Done</button>
+    </div>
+  </dialog>
+
   <div class="gate" id="gate" hidden>
     <div class="gate-box">
       <h1>Pair this device</h1>
       <p>On the laptop, open Security, choose "Add a phone" and scan the code with this device.</p>
+      <form class="row" id="gate-form" autocomplete="off">
+        <input type="text" id="gate-code" placeholder="Or paste the pairing code" aria-label="Pairing code" autocapitalize="off" spellcheck="false">
+        <button class="btn primary" type="submit">Pair</button>
+      </form>
     </div>
   </div>
 
