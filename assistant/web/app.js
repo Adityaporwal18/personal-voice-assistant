@@ -137,7 +137,7 @@ function connect() {
     if (typeof message.data === "string") onEvent(JSON.parse(message.data));
     else queueSound(message.data);
   };
-  socket.onclose = () => setTimeout(connect, 1500);
+  socket.onclose = () => { if (!store.stopped) setTimeout(connect, 1500); };
 }
 setInterval(() => { if (socket?.readyState === 1) socket.send("ping"); }, 25000);
 
@@ -191,6 +191,9 @@ function onEvent(event) {
       break;
     case "interrupted":
       if (mine(event)) stopSound();
+      break;
+    case "quit":
+      showStopped();
       break;
     case "error":
       toast(event.message, true);
@@ -347,7 +350,37 @@ async function startRecording() {
   recorder.media = new MediaRecorder(recorder.stream);
   recorder.media.ondataavailable = (event) => { if (event.data.size) recorder.chunks.push(event.data); };
   recorder.media.onstop = uploadRecording;
-  recorder.media.start();
+  recorder.media.// --- quit --------------------------------------------------------------------------------------------------
+
+// After Quit (or Control+C) the page stays open, so say clearly that nothing is listening.
+function showStopped() {
+  store.stopped = true;
+  store.serverState = "idle";
+  orb.setState("idle");
+  $("state-line").textContent = "Stopped";
+  showScreen("home");
+  notice("The assistant has stopped. To start it again, run \"python -m assistant\" in the terminal and reload this page.");
+}
+
+// The Quit button asks once more by changing its own label, so one stray click does nothing.
+let quitTimer = null;
+$("quit-button").addEventListener("click", async () => {
+  const button = $("quit-button");
+  if (!button.classList.contains("armed")) {
+    button.classList.add("armed");
+    button.textContent = "Click again to quit";
+    quitTimer = setTimeout(() => { button.classList.remove("armed"); button.textContent = "Quit the assistant"; }, 4000);
+    return;
+  }
+  clearTimeout(quitTimer);
+  button.disabled = true;
+  if (await run(() => api("/api/quit", { method: "POST" }))) showStopped();
+  button.disabled = false;
+  button.classList.remove("armed");
+  button.textContent = "Quit the assistant";
+});
+
+start();
   store.recording = true;
   updateOrb();
 
@@ -496,6 +529,7 @@ function setMeter(id, percent, label) {
 }
 
 async function refreshSystem() {
+  if (store.stopped) return;
   let system;
   try { system = await api("/api/system"); } catch { return; }
   if (system.battery) setMeter("p-battery", system.battery.percent,

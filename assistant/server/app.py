@@ -10,6 +10,7 @@ Rules enforced here:
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -169,6 +170,19 @@ def create_app(core, runtime=None) -> FastAPI:
             "recommended": core.recommended,
             "pending": core.brain.pending(),
         }
+
+    @app.post("/api/quit")
+    def quit_app(who: Client = Depends(laptop_only)):
+        """The Quit button in Settings: stop the whole app, as Control+C does."""
+        if core.quit is None:
+            raise HTTPException(409, "The app was not started in a way that can be stopped from here.")
+        core.log.add("quit", {}, "done", "stopped from Settings", device=who.device)
+        core.events.publish("quit")
+        # A short wait, so this answer and the event reach the page first.
+        timer = threading.Timer(0.4, core.quit)
+        timer.daemon = True
+        timer.start()
+        return {"ok": True}
 
     @app.get("/api/system")
     def system(who: Client = Depends(client)):

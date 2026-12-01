@@ -42,6 +42,11 @@ class Camera:
             raise ActionError(NOT_ALLOWED)
         return image
 
+    def close(self) -> None:
+        """Make sure the camera is released (waits for a photo that is being taken)."""
+        if self._lock.acquire(timeout=1.0):
+            self._lock.release()
+
     def capture(self) -> bytes:
         """Take one photo and return it as JPEG bytes."""
         return encode_jpeg(self.frame())

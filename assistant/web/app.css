@@ -336,6 +336,9 @@ button, input, select { font: inherit; color: inherit; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #05090d; font-weight: 600; }
 .btn.primary:hover { box-shadow: var(--glow); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.danger { border-color: rgba(255, 107, 120, 0.6); color: var(--danger); }
+.btn.danger:hover { background: rgba(255, 107, 120, 0.1); }
+.btn.danger.armed { background: var(--danger); border-color: var(--danger); color: #12060a; font-weight: 600; }
 
 input[type="text"], input[type="password"], select {
   min-width: 0;

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 
@@ -106,7 +107,13 @@ def main(argv: list[str] | None = None) -> int:
         return run_setup()
     from .server.run import serve
 
-    return serve(voice=not args.no_voice, open_browser=not args.no_browser)
+    code = serve(voice=not args.no_voice, open_browser=not args.no_browser)
+    # Everything is stopped and saved. Leave right away: the speech and voice
+    # models run threads of their own, and waiting for them to unload can
+    # hang for a long time.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
 
 
 if __name__ == "__main__":

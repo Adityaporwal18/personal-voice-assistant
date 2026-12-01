@@ -84,8 +84,8 @@ class Scheduler:
         from .actions import laptop
 
         laptop.notify(self.core.settings.name, line)
-        threading.Thread(target=self._speak, args=(line, item["kind"] == "alarm"),
-                         daemon=True).start()
+        threading.Thread(target=self._speak, args=(line, item["kind"] == "alarm"), daemon=True,
+                         name="reminder-voice").start()
 
     def _speak(self, line: str, alarm: bool) -> None:
         runtime = self.runtime

@@ -156,5 +156,15 @@ class Runtime:
         return self.player.play if self.player else None
 
     def stop(self) -> None:
+        """Stop the voice parts and release the microphone, speakers and camera."""
+        self.responder.stop()                 # cut off a reply that is being spoken
         if self.loop:
-            self.loop.stop()
+            self.loop.stop()                  # ends the loop and closes the microphone
+        if self.player is not None and hasattr(self.player, "close"):
+            self.player.close()
+        camera = self.core.camera
+        if camera is not None and hasattr(camera, "close"):
+            camera.close()
+        ollama = self.core.router.providers.get("ollama")
+        if ollama is not None and hasattr(ollama, "stop_server"):
+            ollama.stop_server()              # only if this app started it

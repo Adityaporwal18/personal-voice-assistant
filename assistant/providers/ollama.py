@@ -72,6 +72,7 @@ class OllamaProvider(Provider):
         self._checked_at = 0.0
         self._ready = False
         self._abilities: dict[str, list[str]] = {}
+        self._server = None          # the "ollama serve" process, if this app started it
 
     # --- is the local server up, and is the model there? ------------------
 
@@ -121,7 +122,7 @@ class OllamaProvider(Provider):
         store = models_dir() / "ollama"
         store.mkdir(parents=True, exist_ok=True)
         host = self.url.split("//", 1)[-1]
-        subprocess.Popen(
+        self._server = subprocess.Popen(
             [binary, "serve"],
             env={**os.environ, "OLLAMA_MODELS": str(store), "OLLAMA_HOST": host,
                  # Two slots, so the long "pick an action" prompt and the short
@@ -135,6 +136,12 @@ class OllamaProvider(Provider):
                 self._checked_at = 0.0
                 return True
         return False
+
+    def stop_server(self) -> None:
+        """Stop the Ollama server, but only if this app started it."""
+        server, self._server = self._server, None
+        if server is not None and server.poll() is None:
+            server.terminate()
 
     def _server_up(self) -> bool:
         try:

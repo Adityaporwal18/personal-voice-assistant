@@ -54,6 +54,9 @@ class Core:
         # Filled in later by the part that needs hardware.
         self.camera = None
 
+        # Set by the server: a function that shuts the app down (the Quit button).
+        self.quit = None
+
         # What the assistant is doing now: idle, listening, thinking or speaking.
         self.state = "idle"
         self.state_device = "laptop"
