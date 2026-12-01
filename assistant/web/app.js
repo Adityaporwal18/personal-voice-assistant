@@ -192,6 +192,9 @@ function onEvent(event) {
     case "interrupted":
       if (mine(event)) stopSound();
       break;
+    case "wake_heard":
+      showWakeHeard(event);
+      break;
     case "quit":
       showStopped();
       break;
@@ -1001,7 +1004,8 @@ async function loadSettings() {
     }
     markSegments(settings);
     $("mode-hint").textContent = MODE_HINTS[settings.ai_mode];
-    nameHint(info.parts?.wake_unknown_words || []);
+    $("set-wake_sounds_like").value = settings.wake_sounds_like || "";
+    loadWake();
 
     $("provider-list").innerHTML = info.providers.map((provider) => {
       const status = !provider.configured ? "not set up" : provider.resting ? "resting after an error" : "ready";
@@ -1035,17 +1039,95 @@ function voiceLabel(voice) {
   return `${name[0].toUpperCase()}${name.slice(1)} (${kinds[voice.slice(0, 2)] || "voice"})`;
 }
 
-function nameHint(unknownWords) {
-  const name = store.settings.assistant_name || "Assistant";
-  $("name-hint").textContent = unknownWords.length
-    ? `The wake phrase cannot recognise "${unknownWords.join(" ")}". Say "Hey Assistant" or use push-to-talk, or pick a name made of common English words.`
-    : `The wake phrase is "Hey ${name}".${name.toLowerCase() === "assistant" ? "" : ' "Hey Assistant" also keeps working.'}`;
+// --- the wake word: what can be said, a warning for unknown names, training and testing ---
+
+async function loadWake() {
+  const wake = await run(() => api("/api/wake"));
+  if (wake) renderWake(wake);
+}
+
+function renderWake(wake) {
+  const name = wake.name || store.settings.assistant_name || "Assistant";
+  $("name-hint").textContent = `Wake it by saying: ${(wake.phrases || [`Hey ${name}`]).join(", ")}.`;
+  $("wake-phrases").textContent = wake.ready
+    ? `You can say: ${wake.phrases.join(", ")}.`
+    : "The wake listener is not loaded. Push-to-talk still works.";
+  const unknown = wake.unknown_words || [];
+  $("wake-unknown").hidden = !unknown.length;
+  if (unknown.length) {
+    $("wake-unknown-text").textContent = wake.needs_check
+      ? `The wake model does not know the word "${unknown.join(" ")}". The name still works after Hey, Hi or Okay, because the speech model checks it, but that is a little slower and the name alone will not wake it. To make it faster, type how the name sounds using common English words.`
+      : `The wake model does not know "${unknown.join(" ")}", so it listens for "${wake.sounds_like}" instead. The speech model still checks the real name.`;
+  }
+  if (wake.stats) {
+    const s = wake.stats;
+    $("wake-stats").textContent = `Last ${s.days} days: ${s.wakes} wake-ups, ${s.false} by mistake, ${s.missed} missed, ${s.turned_down} turned down. ${s.advice}`;
+  }
 }
 
 $("save-name").addEventListener("click", async () => {
   const result = await saveSetting("assistant_name", $("set-assistant_name").value.trim());
-  if (result) { nameHint(result.wake_unknown_words); toast(`Hello, I am ${result.settings.assistant_name} now.`); updateOrb(); }
+  if (result) { toast(`Hello, I am ${result.settings.assistant_name} now.`); updateOrb(); loadWake(); }
 });
+$("save-sounds").addEventListener("click", async () => {
+  if (await saveSetting("wake_sounds_like", $("set-wake_sounds_like").value.trim())) { toast("Saved."); loadWake(); }
+});
+
+// "Train my wake word": ten recordings of "Hey <name>", then the level is set from them.
+$("wake-train").addEventListener("click", async () => {
+  const button = $("wake-train");
+  const name = store.settings.assistant_name || "Assistant";
+  const text = $("wake-train-text");
+  $("wake-steps").hidden = false;
+  text.hidden = false;
+  button.disabled = true;
+  await run(() => api("/api/wake/train", { method: "DELETE" }));
+  for (let done = 0; done < 10;) {
+    steps("wake-steps", done, 10);
+    text.textContent = `Recording ${done + 1} of 10. Say now: "Hey ${name}"`;
+    const result = await run(() => api("/api/wake/train", { method: "POST" }));
+    if (!result) break;
+    done = result.count;
+    const heard = result.score > 0 ? `heard "${result.heard}" (score ${result.score})`
+      : result.by_speech_model ? `the speech model heard "${result.checked}"` : "not recognised";
+    text.textContent = `Recording ${result.count} of 10: ${heard}.`;
+    if (result.done) {
+      steps("wake-steps", 10, 10);
+      text.textContent = `Done. ${result.advice} The "sure" level is now ${result.threshold}, and the slider is back in the middle.`;
+      store.settings = result.settings;
+      setSliders(result.settings);
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 900));
+  }
+  button.disabled = false;
+  loadWake();
+});
+
+// "Test wake word": for 20 seconds the listener only shows what it hears.
+let wakeTestTimer = null;
+$("wake-test").addEventListener("click", async () => {
+  const result = await run(() => api("/api/wake/test", { method: "POST", body: { seconds: 20 } }));
+  if (!result) return;
+  const list = $("wake-heard");
+  list.hidden = false;
+  list.innerHTML = '<li class="rejected"><b>Listening for 20 seconds. Say the wake phrase a few times.</b></li>';
+  $("wake-test").disabled = true;
+  clearTimeout(wakeTestTimer);
+  wakeTestTimer = setTimeout(() => {
+    $("wake-test").disabled = false;
+    list.insertAdjacentHTML("afterbegin", '<li class="rejected"><b>Test finished. The wake phrase works normally again.</b></li>');
+    loadWake();
+  }, 20000);
+});
+
+function showWakeHeard(event) {
+  if (!event.test) return;
+  const words = { wake: "would wake", verified: "would wake (after the second check)", rejected: "ignored" };
+  const checked = event.checked ? ` · speech model: "${esc(event.checked)}"` : "";
+  $("wake-heard").insertAdjacentHTML("afterbegin",
+    `<li class="${esc(event.decision)}"><b>heard "${esc(event.heard)}"${checked}</b><span>score ${Number(event.score).toFixed(2)}</span><span>${words[event.decision] || esc(event.decision)}</span></li>`);
+}
 $("save-city").addEventListener("click", async () => {
   if (await saveSetting("home_city", $("set-home_city").value.trim())) toast("Home city saved.");
 });

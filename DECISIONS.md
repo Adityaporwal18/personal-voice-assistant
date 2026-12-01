@@ -118,3 +118,15 @@ One line for each choice the plan left open. The plan is `full-project.md`; sect
 - A5. After the clean stop, the app leaves with `os._exit`. Everything is already saved by then, and the speech and voice models run threads of their own that can hang while unloading.
 - A5. The Ollama server is stopped on exit only if this app started it. One you started yourself is left alone.
 - A5. Quit in Settings works only in the laptop's own browser, never from a phone, and needs a second click.
+
+## Part B: accuracy
+
+- B5 first. The 60 test commands and `scripts/accuracy_check.py` were written before B1 to B4, and the "before" numbers were measured on a frozen copy of the code from the end of Part A. Only the choice of action is asked of the AI in this check (the wording of the reply is skipped), to save time and free-tier requests.
+- B5. Gemini's default model (`gemini-3.8-flash`) answered "high demand, try later" all evening on the free key, so both accuracy runs used `gemini-3.5-flash-lite`.
+- B1. The keyword spotter's own confidence is almost always 1.0, also for wrong matches, so it cannot be the whole score. The score is the spotter's weakest word, halved when there was speech before the phrase, times 0.85 for the name with no "hey". "Sure" is 0.8 until you train it.
+- B1. The second check (Whisper on the last two seconds, on the laptop) is used when the score is unsure, and always when you keep talking after the name. A wake phrase inside normal talk ("the assistant manager called") looks exactly like that and was the main false wake-up in tests. The name must be at the start of what Whisper wrote.
+- B1. The spotter shows its guess while a word is still being spoken. The decision therefore waits until you pause, or go on talking, or about one second has passed.
+- B1. A name the wake model does not know: "hey", "hi" or "okay" at the start of a sentence is the first sign, and Whisper then checks the name. The name alone cannot wake it. A "sounds like" spelling is optional and only makes it faster. In tests the Whisper check alone did better than a rough "sounds like".
+- B1. "Hey Assistant" keeps working for any name. The bare word "assistant" does not, unless that is the name.
+- B1. Sensitivity slider: in the middle the trained level is used. Higher lowers the level. At the low end every wake-up gets the second check.
+- B1. Missed and false wake-ups are found like this: a wake-up followed by silence is a false wake; a turned-down phrase followed within 10 seconds by the talk button is a missed wake. The log keeps the last 500 lines, encrypted.

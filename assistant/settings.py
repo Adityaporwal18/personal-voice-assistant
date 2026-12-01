@@ -27,6 +27,11 @@ DEFAULTS: dict[str, object] = {
     # Wake phrase listening on the laptop.
     "wake_enabled": True,
     "wake_sensitivity": 0.5,
+    # How the name sounds, written in common English words (only needed for a
+    # name the wake model does not know).
+    "wake_sounds_like": "",
+    # The score at which the wake listener is sure. "Train my wake word" sets it.
+    "wake_threshold": 0.8,
     # Silent mode: replies are shown as text and not spoken.
     "silent_mode": False,
     # Stop talking at once when the user starts to speak.
@@ -71,6 +76,7 @@ CHOICES: dict[str, set] = {
 RANGES: dict[str, tuple[float, float]] = {
     "voice_speed": (0.6, 1.5),
     "wake_sensitivity": (0.0, 1.0),
+    "wake_threshold": (0.3, 0.95),
     "listen_start_s": (3.0, 15.0),
     "end_silence_s": (0.6, 3.0),
     "followup_s": (0.0, 15.0),
@@ -79,6 +85,7 @@ RANGES: dict[str, tuple[float, float]] = {
 }
 
 NAME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z ]{1,23}$")
+SOUNDS_PATTERN = re.compile(r"^[A-Za-z][A-Za-z ]{0,39}$")
 
 
 class SettingsError(ValueError):
@@ -136,6 +143,8 @@ class Settings:
             raise SettingsError(f"{key} must be one of: {', '.join(sorted(CHOICES[key]))}")
         if key == "assistant_name" and not NAME_PATTERN.match(value):
             raise SettingsError("The name must be 2 to 24 letters (spaces allowed)")
+        if key == "wake_sounds_like" and value and not SOUNDS_PATTERN.match(value):
+            raise SettingsError("Use plain English words only, for example: saw tea")
         return value
 
     # Handy shortcuts used in several places.

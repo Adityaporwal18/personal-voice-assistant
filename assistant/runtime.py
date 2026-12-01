@@ -57,8 +57,14 @@ class Runtime:
         def load_wake() -> None:
             from .audio.wake import WakeListener
 
-            wake = WakeListener(core.settings.name, float(core.settings.get("wake_sensitivity")))
+            wake = WakeListener(core.settings.name, float(core.settings.get("wake_sensitivity")),
+                                float(core.settings.get("wake_threshold")),
+                                str(core.settings.get("wake_sounds_like")))
             wake.load()
+            # Stage 2 of the wake check: the speech model on this laptop reads
+            # the last two seconds. This never uses a cloud service.
+            if self.transcriber is not None and self.transcriber.ready():
+                wake.verifier = self.wake_check
             self.wake = wake
 
         def load_voice_lock() -> None:
@@ -139,9 +145,27 @@ class Runtime:
             "problems": dict(self.problems),
         }
 
+    def wake_check(self, audio) -> str:
+        """What the local speech model hears in a short clip, in English letters."""
+        name = self.core.settings.name
+        return self.transcriber.transcribe(audio, f"Hey {name}", language="en")[0]
+
     def rename(self, name: str) -> list[str]:
-        """Tell the wake phrase spotter about a new name."""
-        return self.wake.set_name(name) if self.wake else []
+        """Tell the wake phrase spotter about a new name (or a new "sounds like")."""
+        if not self.wake:
+            return []
+        return self.wake.set_name(name, str(self.core.settings.get("wake_sounds_like")))
+
+    def wake_status(self) -> dict:
+        wake = self.wake
+        return {
+            "ready": bool(wake and wake.ready()),
+            "phrases": wake.phrases if wake else [],
+            "unknown_words": list(wake.unknown_words) if wake else [],
+            "needs_check": bool(wake and wake.needs_check),
+            "second_stage": bool(wake and wake.verifier is not None),
+            "sure_level": round(wake.sure_level(), 2) if wake else None,
+        }
 
     def laptop_play(self):
         """The function that plays sound on the laptop speakers, or None."""

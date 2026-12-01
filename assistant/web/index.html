@@ -254,8 +254,25 @@
           <div class="row">
             <label class="switch"><input type="checkbox" id="set-wake_enabled" class="laptop-only"><span></span>Listen for the wake phrase</label>
           </div>
-          <label class="field">Sensitivity <input type="range" id="set-wake_sensitivity" min="0" max="1" step="0.05" class="laptop-only"></label>
-          <p class="hint">Higher reacts faster. Lower makes false wake-ups rarer. Push-to-talk (the mic button or the Space key) always works.</p>
+          <p class="hint" id="wake-phrases"></p>
+          <div class="notice-box" id="wake-unknown" hidden>
+            <p id="wake-unknown-text"></p>
+            <label class="field">How the name sounds, in common English words
+              <span class="row"><input type="text" id="set-wake_sounds_like" maxlength="40" placeholder="for example: saw tea" class="laptop-only">
+              <button class="btn laptop-only" id="save-sounds">Save</button></span>
+            </label>
+          </div>
+          <label class="field"><span>Sensitivity <output id="out-wake_sensitivity"></output></span>
+            <input type="range" id="set-wake_sensitivity" min="0" max="1" step="0.05" class="laptop-only"></label>
+          <p class="hint">Higher: wakes faster and more easily. Lower: every wake-up is checked a second time by the speech model, so false wake-ups are rare. Push-to-talk (the mic button or the Space key) always works.</p>
+          <div class="row laptop-only-block">
+            <button class="btn" id="wake-train">Train my wake word</button>
+            <button class="btn" id="wake-test">Test wake word</button>
+          </div>
+          <div class="steps" id="wake-steps" hidden></div>
+          <p class="hint" id="wake-train-text" hidden></p>
+          <ul class="heard-list" id="wake-heard" hidden></ul>
+          <p class="hint" id="wake-stats"></p>
           <div class="row">
             <label class="switch"><input type="checkbox" id="set-phone_access" class="laptop-only"><span></span>Let phones connect (needs a restart)</label>
           </div>

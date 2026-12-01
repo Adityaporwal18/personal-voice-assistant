@@ -478,7 +478,14 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
 
 /* --- security and settings --------------------------------------------------------------- */
 
-.steps { display: flex; gap: 6px; }
+.notice-box { display: grid; gap: 10px; padding: 12px; border: 1px solid rgba(240, 179, 90, 0.5); border-radius: 8px; background: rgba(240, 179, 90, 0.06); }
+.notice-box > p { color: var(--warn); font-size: 0.9rem; }
+.heard-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 190px; overflow-y: auto; font-family: var(--mono); font-size: 0.78rem; }
+.heard-list li { display: flex; gap: 10px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.heard-list li b { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.heard-list li.wake, .heard-list li.verified { border-color: var(--line-strong); color: var(--accent); }
+.heard-list li.rejected { color: var(--muted); }
+.steps { display: flex; gap: 6px; flex-wrap: wrap; }
 .steps i { width: 26px; height: 4px; border-radius: 2px; background: rgba(var(--accent-rgb), 0.16); }
 .steps i.done { background: var(--accent); box-shadow: var(--glow); }
 .enrol-say b { color: var(--text); }

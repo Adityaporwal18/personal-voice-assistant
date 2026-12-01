@@ -88,31 +88,37 @@ class Transcriber:
             return ["hi"]
         return ["en", "hi"]
 
-    def transcribe(self, audio: np.ndarray, hint_words: str = "") -> tuple[str, str]:
-        """Turn 16 kHz float samples into text. Returns (text, language)."""
+    def transcribe(self, audio: np.ndarray, hint_words: str = "",
+                   language: str | None = None) -> tuple[str, str]:
+        """Turn 16 kHz float samples into text. Returns (text, language).
+
+        language: "en" or "hi" to skip the language guess (the wake check
+        always wants English letters).
+        """
         if len(audio) < SAMPLE_RATE * 0.25:
             return "", "en"
         if self._model is None:
             return self._cloud(audio), "en"
 
         try:
-            return self._transcribe(audio, hint_words)
+            return self._transcribe(audio, hint_words, language)
         except RuntimeError:
             if self._cpu_only or self._rec["stt_device"] == "cpu":
                 raise
             # The GPU failed in the middle of work: switch to the CPU for good.
             self._cpu_only = True
             self.load()
-            return self._transcribe(audio, hint_words)
+            return self._transcribe(audio, hint_words, language)
 
-    def _transcribe(self, audio: np.ndarray, hint_words: str) -> tuple[str, str]:
+    def _transcribe(self, audio: np.ndarray, hint_words: str,
+                    language: str | None = None) -> tuple[str, str]:
         from faster_whisper.audio import pad_or_trim
 
         with self._lock:
             features = pad_or_trim(self._model.feature_extractor(audio))[None]
             encoded = self._model.encode(features)
             best_text, best_lang, best_score = "", "en", float("-inf")
-            for lang in self._languages_to_try(encoded):
+            for lang in ([language] if language else self._languages_to_try(encoded)):
                 tokenizer = self._tokenizers[lang]
                 prompt = list(tokenizer.sot_sequence) + [tokenizer.no_timestamps]
                 if hint_words:

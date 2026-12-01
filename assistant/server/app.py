@@ -356,17 +356,108 @@ def create_app(core, runtime=None) -> FastAPI:
             clean = {key: core.settings.check(key, value) for key, value in body.items()}
         except SettingsError as exc:
             raise HTTPException(400, str(exc)) from exc
+        wake = runtime.wake if runtime is not None else None
+        if clean.get("wake_sounds_like") and wake is not None:
+            # The "sounds like" spelling only helps if the wake model knows its words.
+            strange = wake.check_words(clean["wake_sounds_like"])
+            if strange:
+                raise HTTPException(400, "The wake model does not know: " + ", ".join(strange)
+                                    + ". Use common English words, for example: saw tea.")
         for key, value in clean.items():
             core.settings.set(key, value)
         unknown: list[str] = []
-        if "assistant_name" in clean and runtime is not None:
+        if ("assistant_name" in clean or "wake_sounds_like" in clean) and runtime is not None:
             unknown = runtime.rename(core.settings.name)
         if "ai_mode" in clean or "private_mode" in clean:
             core.router.clear_cooldowns()
         if "echo_cancellation" in clean and runtime is not None and runtime.frontend is not None:
             runtime.frontend.echo = bool(clean["echo_cancellation"])
         publish_settings(core)
-        return {"settings": core.settings.all(), "wake_unknown_words": unknown}
+        return {"settings": core.settings.all(), "wake_unknown_words": unknown,
+                "wake": runtime.wake_status() if runtime is not None else None}
+
+    # --- the wake word: status, test and training -------------------------------------------
+
+    wake_samples: list[dict] = []     # recordings made for "Train my wake word"
+    WAKE_SAMPLES_NEEDED = 10
+
+    def wake_parts():
+        """The wake listener and the microphone loop, or an error the app can show."""
+        if runtime is None or runtime.wake is None or not runtime.wake.ready():
+            raise HTTPException(503, "The wake listener is not ready. Run: python -m assistant setup")
+        if runtime.loop is None:
+            raise HTTPException(409, "The laptop microphone is not running.")
+        return runtime.wake, runtime.loop
+
+    @app.get("/api/wake")
+    def wake_info(who: Client = Depends(client)):
+        status = runtime.wake_status() if runtime is not None else {"ready": False}
+        return {**status, "name": core.settings.name,
+                "sounds_like": core.settings.get("wake_sounds_like"),
+                "threshold": core.settings.get("wake_threshold"),
+                "sensitivity": core.settings.get("wake_sensitivity"),
+                "stats": core.wake_log.stats(),
+                "recent": [{"ts": row["ts"], "heard": row["heard"], "score": row["score"],
+                            "decision": row["decision"], "checked": row["checked"],
+                            "outcome": row["outcome"]} for row in core.wake_log.recent(20)],
+                "training": {"count": len(wake_samples), "needed": WAKE_SAMPLES_NEEDED}}
+
+    @app.post("/api/wake/test")
+    def wake_test(body: dict, who: Client = Depends(laptop_only)):
+        """For the next seconds, show what the wake listener hears instead of waking up."""
+        _wake, loop = wake_parts()
+        seconds = min(60.0, max(0.0, float(body.get("seconds", 20))))
+        loop.wake_test_until = time.time() + seconds
+        return {"seconds": seconds}
+
+    @app.post("/api/wake/train")
+    def wake_train(who: Client = Depends(laptop_only)):
+        """Record the user saying the wake phrase once. Ten of these set the level."""
+        from ..audio.wake import threshold_from_samples
+
+        wake, loop = wake_parts()
+        try:
+            clip = loop.capture(2.5)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if float(abs(clip).max()) < 0.01:
+            raise HTTPException(400, "I could not hear you. Speak a little louder and try again.")
+        result = wake.score_clip(clip)
+        if wake.needs_check or result["score"] == 0:
+            # The spotter cannot hear this name by itself: see what the speech model hears.
+            checked = runtime.wake_check(clip) if wake.verifier is not None else ""
+            from ..audio.wake import said_name
+
+            result["checked"] = checked
+            result["by_speech_model"] = said_name(checked, core.settings.name,
+                                                  str(core.settings.get("wake_sounds_like")))
+        wake_samples.append(result)
+        answer = {"count": len(wake_samples), "needed": WAKE_SAMPLES_NEEDED, **result}
+        if len(wake_samples) < WAKE_SAMPLES_NEEDED:
+            return answer
+        scores = [sample["score"] for sample in wake_samples]
+        threshold, missed = threshold_from_samples(scores)
+        rescued = sum(1 for s in wake_samples if s["score"] == 0 and s.get("by_speech_model"))
+        wake_samples.clear()
+        core.settings.set("wake_threshold", threshold)
+        core.settings.set("wake_sensitivity", 0.5)
+        core.log.add("wake_training", {"threshold": threshold, "not_heard": missed}, "done",
+                     "wake level set from ten recordings", device=who.device)
+        if missed - rescued >= 4:
+            advice = ("The wake listener did not hear the name in several recordings. Try a "
+                      "\"sounds like\" spelling, or a name made of common English words.")
+        elif missed:
+            advice = ("The keyword spotter missed some recordings, but the second check with "
+                      "the speech model heard them. Waking will work, a little slower.")
+        else:
+            advice = "The wake listener heard you every time."
+        return {**answer, "done": True, "threshold": threshold, "not_heard": missed,
+                "advice": advice, "settings": core.settings.all()}
+
+    @app.delete("/api/wake/train")
+    def wake_train_reset(who: Client = Depends(laptop_only)):
+        wake_samples.clear()
+        return {"ok": True}
 
     @app.get("/api/actions")
     def actions(who: Client = Depends(client)):

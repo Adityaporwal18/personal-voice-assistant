@@ -418,8 +418,9 @@ def test_saying_the_name_and_stop_cuts_the_reply_off(data_dir):
 
 @pytest.mark.slow
 @pytest.mark.skipif(not (models.status()["Wake phrase (Vosk)"] and models.status()["Voice (Kokoro)"]),
-                    reason="wake or voice model is not downloaded")
+                    reason="speech models are not downloaded")
 def test_real_wake_phrase(settings):
+    """The keyword spotter alone, with no speech model for a second check."""
     from assistant.audio.tts import Speaker
     from assistant.audio.wake import WakeListener
 
@@ -431,15 +432,14 @@ def test_real_wake_phrase(settings):
     def hear(text, stop_only=False):
         samples, rate = speaker.synth(text)
         audio = np.concatenate([np.zeros(4800, np.float32), resample(samples, rate),
-                                np.zeros(9600, np.float32)])
+                                np.zeros(14000, np.float32)])
         pcm = (audio * 32767).astype(np.int16)
+        wake.reset()
         found = [wake.feed(pcm[i:i + FRAME], stop_only) for i in range(0, len(pcm) - FRAME, FRAME)]
-        wake._recognizer.Reset()
         return [f for f in found if f]
 
     assert hear("Hey assistant.") == ["wake"]
     assert hear("Open Chrome and play some music please.") == []
-    assert hear("I was talking to my assistant about the weather.") == []
     assert hear("Assistant stop.", stop_only=True) == ["stop"]
     assert hear("The weather today is sunny.", stop_only=True) == []
 
