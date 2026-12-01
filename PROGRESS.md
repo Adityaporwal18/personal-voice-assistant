@@ -46,3 +46,13 @@ Two lines per build step (the steps are the build order in section 11 of the pla
 
 - Done: pairing a phone with a QR code, the https door for phones bound only to home-network and Tailscale addresses, the README with setup, run, phone and Tailscale steps, and `scripts/live_check.py` for testing with real AI services.
 - Tests: 339 pass, including every action in Auto and in Free only mode. With the real offline model on this laptop, 28 of 31 live checks passed (all three "must refuse" checks passed), and the real server ran with the microphone loop, a real battery read, a blocked "open Paytm" and a real timer that went off on time. Claude, Gemini and Groq were not called because no keys are set yet.
+
+# Improvement run
+
+## Part A: fixes
+
+- A1 Camera language: done. Camera and screen answers follow the last command's language, with an Auto / English / Hindi switch on the Camera screen. Real check: Claude read a test picture and answered in Hindi.
+- A2 Waiting times: done. 8 s for the first word, 1.5 s pause ends a command, 6 s follow-up listening, all three in Settings.
+- A3 Be quiet: done. Echo cancellation, barge-in, stop words and silent mode with a mute sign. Real check on this laptop's speakers and microphone at full volume: a 19 s reply played without interrupting itself, and a second voice stopped it and was recorded.
+- A4 QR code: done. Checked in Chrome at laptop width, at 360 px and 300 px wide, and in a short window.
+- A5 Shutdown: done. Reproduced the hang (still running 8 s after Control+C while speaking), and after the fix the app stopped in 0.4 s in the same situation. Tests: 430 pass.
