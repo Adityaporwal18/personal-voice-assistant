@@ -143,9 +143,22 @@ def test_the_prompt_has_hinglish_examples_in_both_scripts():
     assert sum(1 for line in examples if language.DEVANAGARI.search(line)) >= 4
     assert sum(1 for line in examples if not language.DEVANAGARI.search(line)) >= 8
     for name in ("open_app", "close_app", "set_volume", "open_site", "weather", "set_reminder",
-                 "remember_fact", "camera_identify", "find_file"):
+                 "remember_fact", "camera_read_text", "find_file"):
         assert f"-> {name}(" in system and name in REGISTRY
     assert "Nothing happens on the laptop unless you call a tool" in system
+
+
+def test_the_examples_in_the_prompt_are_not_the_test_commands():
+    """The accuracy check would measure nothing if the AI were shown its test questions."""
+    from pathlib import Path
+
+    import yaml
+
+    system = prompts.system_prompt("Assistant").lower()
+    data = yaml.safe_load((Path(__file__).parent / "commands.yaml").read_text(encoding="utf-8"))
+    for commands in data.values():
+        for item in commands:
+            assert item["say"].lower().rstrip("?.! ") not in system, item["say"]
 
 
 # --- strict structured tool calls ----------------------------------------------------------------
