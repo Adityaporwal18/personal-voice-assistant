@@ -145,6 +145,12 @@ def weather(ctx, city: str | None = None) -> ActionResult:
     if not city:
         raise ActionError("I do not know your city yet. Tell me the city, or set a home "
                           "city in Settings.")
+    data = fetch_weather(city)
+    return ActionResult(True, f"Weather for {data['place']}.", data)
+
+
+def fetch_weather(city: str) -> dict:
+    """The weather now and for today and tomorrow (also used by the daily briefing)."""
     places = http_get("https://geocoding-api.open-meteo.com/v1/search",
                       {"name": city, "count": 1}).json().get("results") or []
     if not places:
@@ -172,7 +178,7 @@ def weather(ctx, city: str | None = None) -> ActionResult:
             for i, label in enumerate(["today", "tomorrow"])
         ],
     }
-    return ActionResult(True, f"Weather for {data['place']}.", data)
+    return data
 
 
 # --- news --------------------------------------------------------------------
@@ -183,6 +189,11 @@ def weather(ctx, city: str | None = None) -> ActionResult:
         describe=lambda a: f"get news headlines{' about ' + a['topic'] if a.get('topic') else ''}",
         external=True, readonly=True)
 def news_headlines(ctx, topic: str | None = None) -> ActionResult:
+    return ActionResult(True, "Latest headlines.", fetch_headlines(topic))
+
+
+def fetch_headlines(topic: str | None = None, limit: int = 6) -> list[str]:
+    """The latest headlines (also used by the daily briefing)."""
     region = {"hl": "en-IN", "gl": "IN", "ceid": "IN:en"}
     if topic:
         response = http_get("https://news.google.com/rss/search", {"q": topic, **region})
@@ -192,11 +203,11 @@ def news_headlines(ctx, topic: str | None = None) -> ActionResult:
         items = ET.fromstring(response.content).findall("./channel/item")
     except ET.ParseError as exc:
         raise ActionError("I could not read the news feed.") from exc
-    headlines = [item.findtext("title", "").strip() for item in items[:6]]
+    headlines = [item.findtext("title", "").strip() for item in items[:limit]]
     headlines = [h for h in headlines if h]
     if not headlines:
         raise ActionError("I found no headlines.")
-    return ActionResult(True, "Latest headlines.", headlines)
+    return headlines
 
 
 # --- YouTube -----------------------------------------------------------------

@@ -358,6 +358,22 @@
         </article>
 
         <article class="card wide">
+          <h2>Routines</h2>
+          <p>A routine is a name and a list of actions. Say "start" and the name, for example "start study mode". Each step is checked like any other command, and a step that closes or deletes something still asks first.</p>
+          <ul class="device-list" id="routine-list"></ul>
+          <div class="routine-editor laptop-only-block" id="routine-editor">
+            <label class="field">Name
+              <input type="text" id="routine-name" maxlength="40" placeholder="for example: study mode">
+            </label>
+            <ol class="routine-steps" id="routine-steps"></ol>
+            <div class="row">
+              <button class="btn" id="routine-add-step">Add a step</button>
+              <button class="btn primary" id="routine-save">Save routine</button>
+            </div>
+          </div>
+        </article>
+
+        <article class="card wide">
           <h2>Actions</h2>
           <p>Switch off anything you do not want the assistant to do.</p>
           <div id="action-groups"></div>

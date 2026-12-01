@@ -103,6 +103,7 @@ def _key(name: str) -> str:
     while words and words[0] in ("start", "run", "begin", "do", "the", "my", "shuru", "chalu",
                                  "शुरू", "चालू"):
         words = words[1:]
-    while words and words[-1] in ("routine", "now", "please", "karo", "kar", "do", "करो"):
+    while words and words[-1] in ("routine", "now", "please", "karo", "kar", "do", "करो", "shuru",
+                                  "chalu", "start", "शुरू", "चालू", "kijiye", "dijiye"):
         words = words[:-1]
     return " ".join(words)

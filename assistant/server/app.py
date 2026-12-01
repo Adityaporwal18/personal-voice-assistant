@@ -29,6 +29,7 @@ from ..actions.control import publish_settings
 from ..actions.registry import REGISTRY
 from ..config import data_dir, env, phone_port
 from ..providers import is_online
+from ..routines import NOT_IN_ROUTINES
 from ..security import SecurityError
 from ..settings import SettingsError
 from ..types import Source
@@ -490,6 +491,29 @@ def create_app(core, runtime=None) -> FastAPI:
         wake_samples.clear()
         return {"ok": True}
 
+    @app.get("/api/routines")
+    def routines(who: Client = Depends(client)):
+        return [{"id": r["id"], "name": r["name"], "steps": r["steps"]}
+                for r in core.routines.all()]
+
+    @app.post("/api/routines")
+    def save_routine(body: dict, who: Client = Depends(laptop_only)):
+        """Make or change a routine. Every step is checked like a spoken command would be."""
+        from ..routines import RoutineError
+
+        try:
+            saved = core.routines.save(body.get("name", ""), body.get("steps"))
+        except RoutineError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        core.log.add("routine_saved", {"name": saved["name"], "steps": len(saved["steps"])},
+                     "done", "routine saved in Settings", device=who.device)
+        return saved
+
+    @app.delete("/api/routines/{routine_id}")
+    def delete_routine(routine_id: int, who: Client = Depends(laptop_only)):
+        core.routines.delete(routine_id)
+        return {"ok": True}
+
     @app.get("/api/corrections")
     def corrections(who: Client = Depends(client)):
         """What the user taught with "no, I meant ..."."""
@@ -507,6 +531,12 @@ def create_app(core, runtime=None) -> FastAPI:
         return [
             {"name": act.name, "group": act.group, "description": act.description,
              "enabled": act.name not in disabled,
+             # The inputs, so the routine editor in Settings can ask for them.
+             "inputs": [{"name": name, "type": spec.get("type", "string"),
+                         "choices": spec.get("enum"), "required": name in act.required,
+                         "minimum": spec.get("minimum"), "maximum": spec.get("maximum")}
+                        for name, spec in act.params.items() if not name.startswith("_")],
+             "in_routines": act.name not in NOT_IN_ROUTINES,
              "asks": ("for deleting" if callable(act.confirm) else "always" if act.confirm
                       else "with free models" if act.confirm_free else "never")}
             for act in REGISTRY.values()

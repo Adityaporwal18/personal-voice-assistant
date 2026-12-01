@@ -373,7 +373,100 @@ async function startRecording() {
   recorder.media = new MediaRecorder(recorder.stream);
   recorder.media.ondataavailable = (event) => { if (event.data.size) recorder.chunks.push(event.data); };
   recorder.media.onstop = uploadRecording;
-  recorder.media.// --- quit --------------------------------------------------------------------------------------------------
+  recorder.media.// --- routines: a name and a list of actions ----------------------------------------------------------------
+
+async function loadRoutines() {
+  const routines = await run(() => api("/api/routines"));
+  if (!routines) return;
+  $("routine-list").innerHTML = routines.map((routine) => `<li>
+    <span class="grow">${esc(routine.name)}<small>${routine.steps.map((step) => esc(stepText(step))).join(" → ")}</small></span>
+    <button class="btn" data-run-routine="${esc(routine.name)}">Start</button>
+    ${store.me.local ? `<button class="btn" data-edit-routine="${routine.id}">Edit</button><button class="btn" data-delete-routine="${routine.id}">Delete</button>` : ""}
+  </li>`).join("") || '<li><span class="grow"><small>No routines yet.</small></span></li>';
+  store.routines = routines;
+  if (!$("routine-steps").children.length) addRoutineStep();
+}
+
+function stepText(step) {
+  const inputs = Object.entries(step.args || {}).map(([key, value]) => `${key} ${value}`).join(", ");
+  return `${step.action.replaceAll("_", " ")}${inputs ? ` (${inputs})` : ""}`;
+}
+
+// One step in the editor: pick an action, then fill in its inputs.
+function addRoutineStep(step = null) {
+  const usable = (store.actions || []).filter((action) => action.in_routines);
+  const row = document.createElement("li");
+  row.innerHTML = `<div>
+    <select class="step-action" aria-label="Action">${usable.map((action) => `<option value="${esc(action.name)}">${esc(action.name.replaceAll("_", " "))}</option>`).join("")}</select>
+    <span class="step-inputs"></span>
+    <button type="button" class="btn" data-remove-step>Remove</button></div>`;
+  $("routine-steps").append(row);
+  const select = row.querySelector(".step-action");
+  if (step) select.value = step.action;
+  drawStepInputs(row, step?.args || {});
+  select.addEventListener("change", () => drawStepInputs(row, {}));
+}
+
+function drawStepInputs(row, values) {
+  const action = (store.actions || []).find((item) => item.name === row.querySelector(".step-action").value);
+  row.querySelector(".step-inputs").innerHTML = (action?.inputs || []).map((input) => {
+    const value = values[input.name] ?? "";
+    const label = `${input.name}${input.required ? "" : " (optional)"}`;
+    if (input.choices) {
+      return `<label>${esc(label)} <select data-input="${esc(input.name)}"><option value=""></option>${input.choices.map((choice) => `<option ${choice === value ? "selected" : ""}>${esc(choice)}</option>`).join("")}</select></label>`;
+    }
+    if (input.type === "boolean") {
+      return `<label>${esc(label)} <select data-input="${esc(input.name)}" data-kind="boolean"><option value=""></option><option value="true" ${value === true ? "selected" : ""}>yes</option><option value="false" ${value === false ? "selected" : ""}>no</option></select></label>`;
+    }
+    const number = input.type === "integer" || input.type === "number";
+    return `<label>${esc(label)} <input type="${number ? "number" : "text"}" data-input="${esc(input.name)}" data-kind="${number ? "number" : "text"}" value="${esc(value)}" ${input.minimum !== null && input.minimum !== undefined ? `min="${input.minimum}"` : ""} ${input.maximum !== null && input.maximum !== undefined ? `max="${input.maximum}"` : ""}></label>`;
+  }).join("");
+}
+
+function readRoutineSteps() {
+  return [...$("routine-steps").children].map((row) => {
+    const args = {};
+    row.querySelectorAll("[data-input]").forEach((field) => {
+      if (field.value === "") return;
+      args[field.dataset.input] = field.dataset.kind === "number" ? Number(field.value)
+        : field.dataset.kind === "boolean" ? field.value === "true" : field.value;
+    });
+    return { action: row.querySelector(".step-action").value, args };
+  });
+}
+
+$("routine-add-step").addEventListener("click", () => addRoutineStep());
+$("routine-steps").addEventListener("click", (event) => {
+  if (event.target.closest("[data-remove-step]")) event.target.closest("li").remove();
+});
+$("routine-save").addEventListener("click", async () => {
+  const body = { name: $("routine-name").value.trim(), steps: readRoutineSteps() };
+  const saved = await run(() => api("/api/routines", { method: "POST", body }));
+  if (!saved) return;
+  toast(`Saved. Say: "start ${saved.name}".`);
+  $("routine-name").value = "";
+  $("routine-steps").innerHTML = "";
+  loadRoutines();
+});
+$("routine-list").addEventListener("click", async (event) => {
+  const start = event.target.closest("[data-run-routine]");
+  const edit = event.target.closest("[data-edit-routine]");
+  const remove = event.target.closest("[data-delete-routine]");
+  if (start) { showScreen("home"); sendCommand(`start ${start.dataset.runRoutine}`); }
+  if (edit) {
+    const routine = (store.routines || []).find((item) => String(item.id) === edit.dataset.editRoutine);
+    if (!routine) return;
+    $("routine-name").value = routine.name;
+    $("routine-steps").innerHTML = "";
+    routine.steps.forEach((step) => addRoutineStep(step));
+  }
+  if (remove) {
+    await run(() => api(`/api/routines/${remove.dataset.deleteRoutine}`, { method: "DELETE" }));
+    loadRoutines();
+  }
+});
+
+// --- quit --------------------------------------------------------------------------------------------------
 
 // After Quit (or Control+C) the page stays open, so say clearly that nothing is listening.
 function showStopped() {
@@ -1108,6 +1201,8 @@ async function loadSettings() {
       </li>`;
     }).join("");
 
+    store.actions = actions;
+    loadRoutines();
     const groups = {};
     for (const action of actions) (groups[action.group] ??= []).push(action);
     $("action-groups").innerHTML = Object.entries(groups).map(([group, list]) => `

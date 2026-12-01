@@ -59,6 +59,8 @@ CASES = {
     "set_ai_mode": {"mode": "offline"},
     "set_private_mode": {"on": True},
     "set_silent_mode": {"on": True},
+    "run_routine": {"name": "study mode"},
+    "daily_briefing": {},
     "save_current": {},
     "active_window": {},
     "read_clipboard": {"task": "summarise"},
@@ -122,6 +124,7 @@ def test_action(data_dir, world, name, mode):
     core.camera = FakeCamera()
     core.scheduler.add("timer", time.time() + 300, "tea")       # something to cancel
     core.memory.add_fact("my city is Kanpur")                    # something to forget
+    core.routines.save("study mode", [{"action": "set_volume", "args": {"level": 20}}])
 
     # The words do not matter here: the fake AI picks the action from the table.
     reply = core.brain.handle(f"please do {name}")

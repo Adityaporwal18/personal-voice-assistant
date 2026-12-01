@@ -46,6 +46,33 @@ def forget_fact(ctx, about: str) -> ActionResult:
     raise ActionError("That fact is already gone.")
 
 
+def _find_routine(ctx, args: dict) -> dict:
+    routine = ctx.core.routines.find(args["name"])
+    if routine is None:
+        names = ctx.core.routines.names()
+        known = ("Your routines are: " + ", ".join(names) + ".") if names else (
+            "No routines are set up yet. Make one in Settings.")
+        raise ActionError(f"I found no routine called {args['name']}. {known}")
+    return {"name": routine["name"]}
+
+
+@action("run_routine", GROUP,
+        "Start one of the routines the user made in Settings, by its name. The routine names "
+        "are in the context block. Use for 'start study mode' or 'study mode shuru karo'.",
+        params={"name": {"type": "string", "maxLength": 40,
+                         "description": "The routine's name, as in the context block"}},
+        required=["name"],
+        describe=lambda a: f"start the routine {a['name']}",
+        prepare=_find_routine, confirm_free=True)
+def run_routine(ctx, name: str) -> ActionResult:
+    # The steps are run by the brain, one by one through the safety gate (see
+    # Brain._run_steps), so that a step that needs a yes can stop and ask.
+    routine = ctx.core.routines.find(name)
+    steps = len(routine["steps"]) if routine else 0
+    return ActionResult(True, f"Started the routine {name} ({steps} steps).",
+                        hi=f"{name} शुरू कर दिया है।")
+
+
 CLIPBOARD_CHARS = 3500
 
 

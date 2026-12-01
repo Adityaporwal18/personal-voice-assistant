@@ -573,6 +573,11 @@ table.log td.status-blocked, table.log td.status-denied { color: var(--danger); 
 table.log td.status-failed { color: var(--warn); }
 table.log td.status-done { color: var(--accent); }
 
+.routine-editor { display: grid; gap: 12px; padding-top: 6px; border-top: 1px solid var(--line); }
+.routine-steps { list-style: decimal; margin: 0; padding-left: 22px; display: grid; gap: 8px; color: var(--muted); }
+.routine-steps li > div { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.routine-steps input[type="text"], .routine-steps input[type="number"] { width: 150px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+.routine-steps label { display: inline-flex; gap: 6px; align-items: center; font-size: 0.82rem; }
 .action-group { margin-top: 14px; }
 .action-group h3 { margin: 0 0 8px; font-size: 0.78rem; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
 .action-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid rgba(var(--accent-rgb), 0.08); }

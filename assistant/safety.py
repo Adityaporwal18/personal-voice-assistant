@@ -23,6 +23,8 @@ from .providers.base import ToolCall
 from .types import Outcome, Source
 
 NOT_ALLOWED = "That is not on my list of allowed actions, so I cannot do it."
+ROUTINE = "routine"      # the "who picked this" label for the steps of a routine
+RULE = "rule"            # picked by a fixed rule in code, not by a model
 
 
 @dataclass
@@ -98,7 +100,9 @@ class Gate:
         # more kinds of actions are read back when one of them chose it.
         what = act.describe(args)
         what_hi = hindi.describe(act.name, args) or what
-        if act.needs_confirm(args) or (act.confirm_free and provider != "claude"):
+        # (The steps of a routine were chosen by the user in Settings, not by a
+        # model, so the extra read-back for free models does not apply to them.)
+        if act.needs_confirm(args) or (act.confirm_free and provider not in ("claude", ROUTINE, RULE)):
             log.add(act.name, args, "asked", what, provider, source.device)
             return Verdict("confirm", act, args, what=what, what_hi=what_hi)
 

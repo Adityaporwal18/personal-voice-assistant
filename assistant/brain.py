@@ -173,6 +173,8 @@ class Brain:
             if reply is None:
                 reply = self._mode_switch(text, source, on_text)
             if reply is None:
+                reply = self._routine_rule(text, source, lang, on_text, on_reset)
+            if reply is None:
                 understood = understand.improve(self.core, text)
                 reply = self._think(understood, source, lang, on_text, on_reset)
                 if understood != heard:
@@ -206,7 +208,8 @@ class Brain:
         if (language.is_stop_command(text, name) or MEANT.match(text)
                 or language.silent_request(text, silent) is not None
                 or MODE_PHRASE.search(" ".join(language.plain_words(text)))
-                or PRIVATE_PHRASE.search(" ".join(language.plain_words(text)))):
+                or PRIVATE_PHRASE.search(" ".join(language.plain_words(text)))
+                or self._routine_name(text)):
             return False              # a rule in code answers these at once anyway
         with self._ahead_lock:
             understood = understand.improve(self.core, text)
@@ -344,14 +347,23 @@ class Brain:
         # Yes. Run exactly what the question named, then carry on with the rest.
         self._pending = None
         outcomes = list(pending["done"])
+        rest = list(pending["rest"])
+        plan = ""
         for step in pending["steps"]:
             outcome = self.core.gate.run(step["action"], step["args"], source,
                                          pending["provider"], on_text)
             self._publish(outcome)
             outcomes.append(outcome)
-        return self._run_steps(pending["rest"], pending["text"], source, pending["lang"],
-                               pending["provider"], on_text, on_reset, outcomes,
-                               pending.get("said", ""))
+            if step["action"].name == "run_routine" and outcome.status == "done":
+                steps = self._routine_steps(step["args"]["name"])
+                plan = self._say_plan([call for call, _ in steps], pending["lang"], on_text)
+                rest = steps + rest
+        reply = self._run_steps(rest, pending["text"], source, pending["lang"],
+                                pending["provider"], on_text, on_reset, outcomes,
+                                (pending.get("said", "") + " " + plan).strip())
+        if plan:
+            reply.text = f"{plan} {reply.text}".strip()
+        return reply
 
     def _voice_switch(self, text, source, lang, on_text) -> Reply | None:
         """ "Don't talk" and "you can talk" are understood here in code.
@@ -395,6 +407,29 @@ class Brain:
         if on_text:
             on_text(outcome.message)
         return Reply(text=outcome.message, provider="", outcomes=[outcome])
+
+    def _routine_name(self, text: str) -> str | None:
+        """The routine this short command names exactly ("start study mode"), if any."""
+        from .routines import _key
+
+        if len(text.split()) > 7:
+            return None
+        wanted = _key(text)
+        return next((name for name in self.core.routines.names() if _key(name) == wanted), None)
+
+    def _routine_rule(self, text, source, lang, on_text, on_reset) -> Reply | None:
+        """ "Start study mode" with the exact name of a routine is understood in code.
+
+        So routines also work when no AI service can answer. The steps still
+        go through the safety gate one by one.
+        """
+        name = self._routine_name(text)
+        if name is None:
+            return None
+        from .safety import RULE
+
+        return self._run_steps([(ToolCall("run_routine", {"name": name}), RULE)], text, source,
+                               lang, "", on_text, on_reset, [], "")
 
     def _run_now(self, call: ToolCall, source, provider, on_text) -> Outcome:
         """Check and run one action picked by a rule (these never need a question)."""
@@ -581,17 +616,21 @@ class Brain:
 
     def _run_steps(self, calls, text, source, lang, provider, on_text, on_reset,
                    outcomes: list[Outcome], already_said: str) -> Reply:
-        """Run the picked actions in order. Stop and ask at a step that needs a yes."""
+        """Run the picked actions in order. Stop and ask at a step that needs a yes.
+
+        Each entry of "calls" is a tool call, or (tool call, who picked it).
+        Starting a routine puts the routine's own steps at the front of the line.
+        """
         gate = self.core.gate
+        queue = [item if isinstance(item, tuple) else (item, provider) for item in calls]
         # Several steps: say the plan in one line first, then do it.
         plan = ""
-        if len(calls) > 1 and not outcomes:
-            plan = self._plan_line(calls, lang)
-            if plan and on_text:
-                on_text(plan + " ")
-        for index, call in enumerate(calls):
+        if len(queue) > 1 and not outcomes:
+            plan = self._say_plan([call for call, _ in queue], lang, on_text)
+        while queue:
+            call, who = queue.pop(0)
             call = self._reroute(call)
-            verdict = gate.check(call, source, provider)
+            verdict = gate.check(call, source, who)
             name = verdict.action.name if verdict.action else str(call.name)
             if verdict.status == "block":
                 outcome = Outcome(name, "blocked", verdict.reason)
@@ -601,8 +640,8 @@ class Brain:
                 # Wait for the answer. The steps after this one wait with it.
                 self._pending = {
                     "kind": "confirm", "steps": [{"action": verdict.action, "args": verdict.args}],
-                    "rest": list(calls[index + 1:]), "done": list(outcomes),
-                    "what": verdict.said(lang), "provider": provider, "device": source.device,
+                    "rest": list(queue), "done": list(outcomes),
+                    "what": verdict.said(lang), "provider": who, "device": source.device,
                     "text": text, "lang": lang, "at": time.time(), "asked_again": False,
                     "said": already_said,
                 }
@@ -614,7 +653,12 @@ class Brain:
                 return Reply(text=(plan + " " + question).strip(), provider=provider,
                              outcomes=[*outcomes, asked], pending=self.pending())
             else:
-                outcome = gate.run(verdict.action, verdict.args, source, provider, on_text)
+                outcome = gate.run(verdict.action, verdict.args, source, who, on_text)
+                if name == "run_routine" and outcome.status == "done":
+                    steps = self._routine_steps(verdict.args["name"])
+                    queue = steps + queue
+                    plan = (plan + " " + self._say_plan([c for c, _ in steps], lang,
+                                                        on_text)).strip()
             outcomes.append(outcome)
             self._publish(outcome)
         reply = self._reply_for(text, (already_said + " " + plan).strip(), outcomes, provider,
@@ -622,6 +666,22 @@ class Brain:
         if plan:
             reply.text = f"{plan} {reply.text}".strip()
         return reply
+
+    def _routine_steps(self, name: str) -> list[tuple[ToolCall, str]]:
+        """The steps of a routine, to be run one by one through the safety gate."""
+        from .safety import ROUTINE
+
+        routine = self.core.routines.find(name)
+        if routine is None:
+            return []
+        return [(ToolCall(step["action"], dict(step["args"])), ROUTINE)
+                for step in routine["steps"]]
+
+    def _say_plan(self, calls: list[ToolCall], lang: str, on_text) -> str:
+        plan = self._plan_line(calls, lang)
+        if plan and on_text:
+            on_text(plan + " ")
+        return plan
 
     def _plan_line(self, calls: list[ToolCall], lang: str) -> str:
         """ "I will open the app Chrome, then take a screenshot." """
