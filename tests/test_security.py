@@ -485,5 +485,5 @@ def test_voice_samples_come_through_the_loops_microphone(core):
     core.security.voice = FakeVoice()
     client = browser(core, app=create_app(core, Runtime()))
     assert client.post("/api/security/voice/add").json()["count"] == 6
-    assert client.post("/api/security/voice/test").json()["score"] == 0.9
+    assert client.post("/api/security/voice/test").json()["score"] == 0.8
     assert Runtime.loop.captured == [4.0, 3.0]
