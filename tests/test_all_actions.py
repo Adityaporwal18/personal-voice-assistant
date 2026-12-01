@@ -58,6 +58,7 @@ CASES = {
     "forget_fact": {"about": "city"},
     "set_ai_mode": {"mode": "offline"},
     "set_private_mode": {"on": True},
+    "set_silent_mode": {"on": True},
 }
 
 SECTION_4 = [  # the 23 actions of section 4 of the plan (WhatsApp is left out of version 1)
@@ -118,7 +119,8 @@ def test_action(data_dir, world, name, mode):
     core.scheduler.add("timer", time.time() + 300, "tea")       # something to cancel
     core.memory.add_fact("my city is Kanpur")                    # something to forget
 
-    reply = core.brain.handle(f"please {name.replace('_', ' ')}")
+    # The words do not matter here: the fake AI picks the action from the table.
+    reply = core.brain.handle(f"please do {name}")
     asked = reply.pending is not None
     if asked:
         reply = core.brain.handle("yes")

@@ -85,6 +85,73 @@ NO_WORDS = {
 }
 
 
+# --- "stop" and "be quiet" ---------------------------------------------------
+
+# Said alone, these stop the reply that is being spoken. Speech recognition
+# writes the Hindi words in several ways, so the common spellings are listed.
+STOP_PHRASES = {
+    "stop", "stop it", "stop talking", "stop now", "ok stop", "okay stop", "quiet",
+    "be quiet", "keep quiet", "shut up", "enough", "thats enough", "that is enough",
+    "chup", "choop", "chupp", "chup raho", "chup ho jao", "chup karo", "bas", "bus", "buss",
+    "bas karo", "bas kar", "bas bas", "ruk", "ruko", "ruk jao", "ruk ja", "rook jao",
+    "ruk jaao", "rukh jao", "ruk jaiye",
+    "चुप", "चुप रहो", "चुप हो जाओ", "चुप करो", "बस", "बस करो", "बस बस", "रुक", "रुको",
+    "रुक जाओ", "रुक जा", "रुक जाइए", "स्टॉप", "शांत", "शांत रहो",
+}
+POLITE_WORDS = {"please", "now", "plz", "yaar", "ji", "प्लीज़", "प्लीज", "अब", "ab", "hey", "ok",
+                "okay", "arre", "अरे"}
+
+
+def plain_words(text: str) -> list[str]:
+    """Lower-case words with the punctuation removed."""
+    text = re.sub(r"['’]", "", text.lower())          # "don't" becomes "dont"
+    return re.sub(r"[.,!?।\"]+", " ", text).split()
+
+
+def is_stop_command(text: str, name: str = "") -> bool:
+    """True when the whole sentence only means "stop talking".
+
+    "Stop", "quiet", "chup", "bas" and "ruk jao" count, alone or with the
+    assistant's name or a "please". "Stop the timer" does not.
+    """
+    skip = POLITE_WORDS | set(name.lower().split())
+    words = [w for w in plain_words(text) if w not in skip]
+    return bool(words) and len(words) <= 4 and " ".join(words) in STOP_PHRASES
+
+
+# --- silent mode ---------------------------------------------------------------
+
+# The edges are "(?<!\S)" and "(?!\S)" (start or end of a word), because the
+# usual "\b" does not understand Hindi vowel signs.
+SILENT_ON = re.compile(
+    r"(?<!\S)(silent mode|silence mode|quiet mode|text only|mute yourself|go silent|be silent|"
+    r"(do not|dont) (talk|speak)|stop speaking to me|"
+    r"mat bolo|mat bol|bolna band|bolna mat|awaaz band karo apni|"
+    r"मत बोलो|मत बोल|बोलना बंद|बोलना मत|साइलेंट मोड|साइलेंट)(?!\S)")
+SILENT_OFF = re.compile(
+    r"(?<!\S)(you can (talk|speak)|you may (talk|speak)|(talk|speak) again|start (talking|speaking)|"
+    r"unmute yourself|voice (back )?on|(silent|silence|quiet) mode (off|band)|"
+    r"bol sakte ho|bol sakti ho|ab bolo|phir se bolo|wapas bolo|bolna shuru|"
+    r"बोल सकते हो|बोल सकती हो|अब बोलो|फिर से बोलो|वापस बोलो|बोलना शुरू|साइलेंट मोड (बंद|ऑफ))(?!\S)")
+SPEAK_ALONE = {"bolo", "बोलो", "bol", "speak", "talk"}
+
+
+def silent_request(text: str, silent_now: bool) -> bool | None:
+    """Read "don't talk" (True) and "you can talk" (False). None for anything else."""
+    words = plain_words(text)
+    if not words or len(words) > 8:
+        return None
+    joined = " ".join(words)
+    if SILENT_OFF.search(joined):
+        return False
+    if SILENT_ON.search(joined):
+        return True
+    # A bare "bolo" means "speak again" only while the assistant is silent.
+    if silent_now and len(words) <= 2 and words[-1] in SPEAK_ALONE:
+        return False
+    return None
+
+
 def yes_or_no(text: str) -> str:
     """Read a confirmation answer. Returns "yes", "no" or "unclear".
 

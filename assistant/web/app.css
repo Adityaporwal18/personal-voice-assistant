@@ -129,6 +129,22 @@ button, input, select { font: inherit; color: inherit; }
   margin-top: 4px;
 }
 
+.badges { display: flex; gap: 8px; justify-content: center; min-height: 0; margin-top: 8px; }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(240, 179, 90, 0.6);
+  background: rgba(240, 179, 90, 0.08);
+  color: var(--warn);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.badge svg { width: 18px; height: 18px; fill: currentColor; }
+.badge:hover { background: rgba(240, 179, 90, 0.16); }
+
 .transcript {
   flex: 1 1 0;
   width: 100%;

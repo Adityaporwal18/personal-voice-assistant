@@ -37,6 +37,7 @@ class Reply:
     pending: dict | None = None                 # a question waiting for "yes" or "no"
     ui: dict | None = None
     lang: str = "en"
+    stopped: bool = False                       # the command was only "stop" or "be quiet"
 
     def public(self) -> dict:
         return {

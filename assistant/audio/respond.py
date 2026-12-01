@@ -50,8 +50,14 @@ class Responder:
             if play:
                 play(samples, rate)
 
+        def say(sentence: str) -> None:
+            # In silent mode nothing is spoken. This is checked for every
+            # sentence, so "you can talk" is itself answered aloud.
+            if not core.settings.get("silent_mode"):
+                speech.say(sentence)
+
         speech = SpeechQueue(self.speaker, play_and_time) if play and self.speaker else None
-        splitter = language.SentenceSplitter(speech.say) if speech else None
+        splitter = language.SentenceSplitter(say) if speech else None
         cancelled = threading.Event()
         result: dict = {}
 
@@ -104,7 +110,10 @@ class Responder:
             speech.wait()
 
         reply = result.get("reply")
-        if reply is not None:
+        if reply is not None and reply.stopped:
+            # The user only said "stop": there is nothing to show or to say.
+            core.events.publish("stopped", device=source.device)
+        elif reply is not None:
             timing["total"] = round(time.time() - started, 2)
             core.events.publish("reply", **reply.public(), device=source.device,
                                 heard=text, timing=timing, stopped=stopped)

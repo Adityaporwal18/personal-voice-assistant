@@ -103,7 +103,9 @@ class Scheduler:
             from .audio.io import tone
 
             if alarm:
-                play(tone(ALARM_SOUND, seconds=0.16), 24000)
+                play(tone(ALARM_SOUND, seconds=0.16), 24000)   # an alarm rings even in silent mode
+            if self.core.settings.get("silent_mode"):
+                return
             samples, rate = runtime.speaker.synth(line)
             if len(samples):
                 play(samples, rate)

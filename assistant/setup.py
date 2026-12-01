@@ -45,6 +45,7 @@ def run_setup() -> int:
         models.ensure("kokoro_voices", _progress("voices")),
         models.ensure("kokoro_model", _progress("model"))))
     step("Wake phrase (Vosk, about 40 MB)", lambda: models.ensure_vosk(_progress("vosk")))
+    step("Voice detector (Silero, 2 MB)", lambda: models.ensure("silero_vad"))
     step("Face unlock (about 40 MB)", lambda: (
         models.ensure("face_detect"), models.ensure("face_recognise", _progress("face"))))
 

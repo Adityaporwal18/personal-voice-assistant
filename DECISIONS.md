@@ -97,3 +97,17 @@ One line for each choice the plan left open. The plan is `full-project.md`; sect
 - If the microphone gives only zeros (macOS has not allowed it), the app says so.
 - "Starts with the laptop" (section 6 of the plan) is an optional script, `scripts/autostart.py`. A system tray icon is not part of the web app.
 - "Words it should know" in Settings is the plan's list of common words and app names for speech recognition.
+
+# Improvement run (Parts A, B and C)
+
+## Part A: fixes
+
+- A1. Camera and screen answers: the language is written into the request to the vision model ("Answer in English" or "Answer in Hindi in Devanagari"), because a typed question is often missing. On Auto the answer follows the question if there is one, and otherwise the last command from that device. The switch is one setting (`camera_language`), so it is the same on the laptop and the phone.
+- A2. The three waiting times are settings: 8 s for the first word, a 1.5 s pause ends the command, 6 s of follow-up listening. The longest single command is now 30 s. When follow-up listening hears nothing, or hears something that is not your voice, the assistant stays quiet instead of answering. The soft "I stopped listening" sound is two falling notes.
+- A3. Echo cancellation uses the open WebRTC audio code (the same code browsers use for calls), through the local audio module of the `livekit` Python package. It is 9 MB, has no model, and sends nothing anywhere. Writing an echo canceller by hand would have been worse.
+- A3. The echo canceller is given one piece of "what the speakers play" for every piece of microphone sound, in step, also during silence. Feeding it only while speaking made it lose track between sentences (measured on this laptop).
+- A3. The speakers now stay open during a reply and close after 4 s of silence, so the echo path does not change between sentences.
+- A3. Barge-in rule: three of the last four frames (a quarter of a second) must be speech for the Silero voice detector, loud enough for a person near the laptop, and must not rise and fall like the speakers' sound. The third check exists because the canceller lets a little of the assistant's own voice through for the first seconds and now and then later.
+- A3. Barge-in is off when echo cancellation is off or could not load, because the assistant would then interrupt itself. "Hey <name>, stop" and the Stop button still work.
+- A3. "Stop", "quiet", "chup", "bas" and "ruk jao" are handled in code and never sent to the AI. If a yes/no question is waiting, they cancel it.
+- A3. Silent mode is one more allowlisted action (`set_silent_mode`), so it is in the action log. "Don't talk", "silent mode", "mat bolo", "you can talk" and "ab bolo" are understood by a rule in code. A bare "bolo" ends silent mode only while silent mode is on. Alarms still ring in silent mode, without the spoken line.

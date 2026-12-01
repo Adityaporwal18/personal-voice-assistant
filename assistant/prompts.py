@@ -78,6 +78,8 @@ PHRASES = {
         "no_ai": "I cannot reach any AI service right now. Check the internet connection and the keys.",
         "not_verified": "I did not recognise your voice. Type your PIN in the app to continue.",
         "one_at_a_time": "One step at a time, please. Answer the question first.",
+        "silent_on": "Silent mode is on. I will answer in text only until you say: you can talk.",
+        "silent_off": "I am speaking again.",
     },
     "hi": {
         "confirm": "क्या मैं यह करूँ: {what}? हाँ या ना बोलिए।",
@@ -86,6 +88,8 @@ PHRASES = {
         "no_ai": "अभी कोई AI सेवा नहीं मिल रही। इंटरनेट और keys जाँच लीजिए।",
         "not_verified": "आपकी आवाज़ पहचान में नहीं आई। आगे बढ़ने के लिए ऐप में PIN डालिए।",
         "one_at_a_time": "एक बार में एक काम। पहले सवाल का जवाब दीजिए।",
+        "silent_on": "साइलेंट मोड चालू है। जब तक आप \"बोलो\" नहीं कहेंगे, मैं सिर्फ़ लिखकर जवाब दूँगी।",
+        "silent_off": "ठीक है, अब मैं फिर से बोल रही हूँ।",
     },
 }
 

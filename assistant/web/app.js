@@ -106,6 +106,7 @@ async function loadState() {
   store.me = store.info.device;
   store.serverState = store.me.local ? store.info.state : "idle";
   applyIdentity(store.info.name, store.info.accent);
+  renderBadges();
   renderParts();
   renderSecurity();
   showPending(store.info.pending);
@@ -186,6 +187,10 @@ function onEvent(event) {
     case "settings":
       applyIdentity(event.name, event.accent);
       $("p-mode").textContent = event.mode;
+      if (store.info && event.silent !== undefined) { store.info.silent_mode = event.silent; renderBadges(); }
+      break;
+    case "interrupted":
+      if (mine(event)) stopSound();
       break;
     case "error":
       toast(event.message, true);
@@ -237,6 +242,16 @@ function showPending(pending) {
   $("t-confirm").hidden = !waiting;
   if (waiting) $("t-confirm-text").textContent = `Should I ${pending.what}?`;
 }
+
+// Small signs under the orb: things the user should not forget are switched on.
+function renderBadges() {
+  $("badge-silent").hidden = !store.info?.silent_mode;
+  if ($("set-silent_mode")) $("set-silent_mode").checked = !!store.info?.silent_mode;
+}
+
+$("badge-silent").addEventListener("click", async () => {
+  if (await saveSetting("silent_mode", false)) toast("I am speaking again.");
+});
 
 function notice(text) {
   $("t-notice").textContent = text;
@@ -859,6 +874,10 @@ $("pin-form").addEventListener("submit", async (event) => {
 
 // --- settings --------------------------------------------------------------------------------------------------
 
+// Settings that are a plain on/off switch: the input is called "set-<key>".
+const SWITCHES = ["wake_enabled", "phone_access", "voice_lock", "face_unlock", "private_mode",
+  "silent_mode", "barge_in", "echo_cancellation"];
+
 const MODE_HINTS = {
   auto: "Claude answers first. If it fails, Gemini, then Groq, then the offline model take over.",
   paid: "Only Claude is used. If it cannot answer, nothing else is tried.",
@@ -870,6 +889,7 @@ async function saveSetting(key, value) {
   const result = await run(() => api("/api/settings", { method: "PUT", body: { [key]: value } }));
   if (!result) { loadSettings(); return null; }
   store.settings = result.settings;
+  if (store.info && key === "silent_mode") { store.info.silent_mode = result.settings.silent_mode; renderBadges(); }
   if (key === "accent" || key === "assistant_name") {
     applyIdentity(result.settings.assistant_name, result.settings.accent);
     if (store.info) store.info.name = result.settings.assistant_name;
@@ -889,8 +909,8 @@ async function loadSettings() {
     $("set-home_city").value = settings.home_city;
     $("set-extra_words").value = settings.extra_words;
     setSliders(settings);
-    $("set-wake_enabled").checked = settings.wake_enabled;
-    $("set-phone_access").checked = settings.phone_access;
+    for (const key of SWITCHES) if ($(`set-${key}`) && key in settings) $(`set-${key}`).checked = settings[key];
+    $("barge-hint").hidden = !store.me.local;
     for (const key of ["voice_en", "voice_hi"]) {
       $(`set-${key}`).innerHTML = data.choices[key].map((voice) => (
         `<option value="${esc(voice)}" ${voice === settings[key] ? "selected" : ""}>${esc(voiceLabel(voice))}</option>`)).join("");
@@ -984,7 +1004,7 @@ document.querySelectorAll('input[type="range"][id^="set-"]').forEach((slider) =>
   slider.addEventListener("input", () => showSliderValue(slider));
   slider.addEventListener("change", () => saveSetting(slider.id.slice(4), Number(slider.value)));
 });
-for (const key of ["wake_enabled", "phone_access", "voice_lock", "face_unlock", "private_mode"]) {
+for (const key of SWITCHES) {
   $(`set-${key}`).addEventListener("change", async (event) => {
     const result = await saveSetting(key, event.target.checked);
     if (result && ["voice_lock", "face_unlock", "private_mode"].includes(key)) loadSecurity();

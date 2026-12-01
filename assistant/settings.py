@@ -27,6 +27,12 @@ DEFAULTS: dict[str, object] = {
     # Wake phrase listening on the laptop.
     "wake_enabled": True,
     "wake_sensitivity": 0.5,
+    # Silent mode: replies are shown as text and not spoken.
+    "silent_mode": False,
+    # Stop talking at once when the user starts to speak.
+    "barge_in": True,
+    # Cleaning of the microphone sound (see audio/frontend.py).
+    "echo_cancellation": True,
     # Waiting times of the microphone, in seconds.
     "listen_start_s": 8.0,     # after the wake phrase, wait this long for the first word
     "end_silence_s": 1.5,      # a pause this long ends the command

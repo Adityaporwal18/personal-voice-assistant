@@ -15,11 +15,14 @@ from ..config import models_dir
 
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 OPENCV_ZOO = "https://github.com/opencv/opencv_zoo/raw/main/models/"
+SILERO = "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/"
 
 # name: (path inside the models folder, download address)
 FILES = {
     "kokoro_model": ("kokoro/kokoro-v1.0.onnx", KOKORO + "kokoro-v1.0.onnx"),
     "kokoro_voices": ("kokoro/voices-v1.0.bin", KOKORO + "voices-v1.0.bin"),
+    # Tells speech from other sound (2 MB).
+    "silero_vad": ("silero/silero_vad.onnx", SILERO + "silero_vad.onnx"),
     "face_detect": ("face/face_detection_yunet_2023mar.onnx",
                     OPENCV_ZOO + "face_detection_yunet/face_detection_yunet_2023mar.onnx"),
     "face_recognise": ("face/face_recognition_sface_2021dec.onnx",
@@ -97,6 +100,7 @@ def status() -> dict[str, bool]:
         "Speech (Whisper)": whisper_ready() or hinglish_dir().exists(),
         "Voice (Kokoro)": path("kokoro_model").exists() and path("kokoro_voices").exists(),
         "Wake phrase (Vosk)": vosk_dir().exists(),
+        "Voice detector (Silero)": path("silero_vad").exists(),
         "Face unlock": path("face_detect").exists() and path("face_recognise").exists(),
         "Voice lock": any(voicelock_dir().rglob("*.ckpt")) if voicelock_dir().exists() else False,
     }

@@ -56,6 +56,7 @@ class Core:
 
         # What the assistant is doing now: idle, listening, thinking or speaking.
         self.state = "idle"
+        self.state_device = "laptop"
 
         # Language of the last command from each device ("en" or "hi").
         self.last_lang: dict[str, str] = {}
@@ -72,8 +73,9 @@ class Core:
         return self.last_lang[device]
 
     def set_state(self, state: str, device: str = "laptop") -> None:
-        if state != self.state:
+        if state != self.state or device != self.state_device:
             self.state = state
+            self.state_device = device
             self.events.publish("state", state=state, device=device)
 
     def close(self) -> None:

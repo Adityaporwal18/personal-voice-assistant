@@ -46,6 +46,28 @@ def forget_fact(ctx, about: str) -> ActionResult:
     raise ActionError("That fact is already gone.")
 
 
+def publish_settings(core) -> None:
+    """Tell the app that something shown on the Home screen has changed."""
+    core.events.publish("settings", name=core.settings.name,
+                        mode=core.settings.effective_mode,
+                        accent=core.settings.get("accent"),
+                        silent=bool(core.settings.get("silent_mode")))
+
+
+@action("set_silent_mode", GROUP,
+        "Turn the assistant's voice off or on. With silent mode on, replies are shown as text "
+        "and not spoken. Use for 'don't talk', 'silent mode', 'mat bolo' (on) and for 'you "
+        "can talk', 'bolo' (off).",
+        params={"on": {"type": "boolean", "description": "true = stop speaking, false = speak again"}},
+        required=["on"],
+        describe=lambda a: "stop speaking and answer in text only" if a["on"] else "speak again")
+def set_silent_mode(ctx, on: bool) -> ActionResult:
+    ctx.core.settings.set("silent_mode", bool(on))
+    publish_settings(ctx.core)
+    return ActionResult(True, "Silent mode is on. Replies are text only." if on
+                        else "Silent mode is off. Replies are spoken again.")
+
+
 MODE_NAMES = {"auto": "Auto", "paid": "Paid only", "free": "Free only", "offline": "Offline only"}
 
 
@@ -59,9 +81,7 @@ MODE_NAMES = {"auto": "Auto", "paid": "Paid only", "free": "Free only", "offline
 def set_ai_mode(ctx, mode: str) -> ActionResult:
     ctx.core.settings.set("ai_mode", mode)
     ctx.core.router.clear_cooldowns()
-    ctx.core.events.publish("settings", name=ctx.core.settings.name,
-                            mode=ctx.core.settings.effective_mode,
-                            accent=ctx.core.settings.get("accent"))
+    publish_settings(ctx.core)
     return ActionResult(True, f"AI mode is now {MODE_NAMES[mode]}. It stays until you change it.")
 
 
@@ -74,8 +94,6 @@ def set_ai_mode(ctx, mode: str) -> ActionResult:
 def set_private_mode(ctx, on: bool) -> ActionResult:
     ctx.core.settings.set("private_mode", bool(on))
     ctx.core.router.clear_cooldowns()
-    ctx.core.events.publish("settings", name=ctx.core.settings.name,
-                            mode=ctx.core.settings.effective_mode,
-                            accent=ctx.core.settings.get("accent"))
+    publish_settings(ctx.core)
     state = "on. Only the offline AI is used now" if on else "off"
     return ActionResult(True, f"Private mode is {state}.")

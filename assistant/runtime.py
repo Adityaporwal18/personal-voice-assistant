@@ -20,6 +20,8 @@ class Runtime:
         self.wake = None
         self.player = None
         self.loop = None
+        self.frontend = None       # cleans the microphone sound (echo, noise, gain)
+        self.vad = None            # tells speech from other sound
         self.responder = Responder(core, None)
         self.problems: dict[str, str] = {}
         self.loaded = threading.Event()
@@ -76,6 +78,19 @@ class Runtime:
             face.load()
             core.security.face = face
 
+        def load_frontend() -> None:
+            from .audio.frontend import FrontEnd
+
+            self.frontend = FrontEnd(echo=bool(core.settings.get("echo_cancellation")),
+                                     noise=False, gain=False)
+
+        def load_vad() -> None:
+            from .audio.vad import SileroVad
+
+            vad = SileroVad()
+            vad.load()
+            self.vad = vad
+
         def load_offline_brain() -> None:
             ollama = core.router.providers.get("ollama")
             if ollama is not None and hasattr(ollama, "start_server"):
@@ -87,15 +102,21 @@ class Runtime:
         self._try("voice_lock", load_voice_lock)
         self._try("face", load_face)
         self._try("offline_brain", load_offline_brain)
+        self._try("echo_cancelling", load_frontend)
+        self._try("voice_detector", load_vad)
 
         if voice:
             def start_loop() -> None:
-                from .audio.io import Player
+                from .audio.io import Mic, Player
                 from .audio.loop import VoiceLoop
 
-                self.player = Player()
+                if self.player is None:
+                    self.player = Player(self.frontend)
+                else:
+                    self.player.frontend = self.frontend
                 self.loop = VoiceLoop(core, self.transcriber, self.speaker, self.wake,
-                                      player=self.player, responder=self.responder)
+                                      mic=Mic(self.frontend), player=self.player,
+                                      responder=self.responder, vad=self.vad)
                 self.loop.start()
 
             self._try("microphone", start_loop)
@@ -113,6 +134,7 @@ class Runtime:
             "microphone": self.loop is not None,
             "microphone_silent": bool(self.loop and self.loop.silent),
             "camera": self.core.camera is not None,
+            "barge_in": bool(self.loop and self.loop.can_barge_in()),
             "wake_unknown_words": list(self.wake.unknown_words) if self.wake else [],
             "problems": dict(self.problems),
         }
@@ -127,7 +149,7 @@ class Runtime:
             try:
                 from .audio.io import Player
 
-                self.player = Player()
+                self.player = Player(self.frontend)
                 self.responder.on_stop.append(self.player.stop)
             except Exception:
                 return None

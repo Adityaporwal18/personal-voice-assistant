@@ -474,3 +474,220 @@ def test_real_voice_round_trip(settings):
     assert lang == "hi" and "याद" in text
 
     assert transcriber.transcribe(np.zeros(32000, dtype=np.float32))[0] == ""
+
+
+# --- be quiet when the user talks, or says so -------------------------------------------
+
+class FakeFrontEnd:
+    echo = True
+    likeness = 0.0        # how much the microphone sound follows the speakers
+
+    def echo_likeness(self):
+        return self.likeness
+
+
+class FakeVad:
+    """Calls a frame speech when it is loud (the fake microphone has no real voices)."""
+
+    def feed(self, frame):
+        return 0.95 if np.abs(frame).max() > 200 else 0.02
+
+    def reset(self): pass
+
+
+class MicWhileSpeaking(FakeMic):
+    """Gives its frames only while the assistant is speaking, one every 10 ms.
+
+    (A real microphone gives sound at its own pace. A fake one that hands out
+    everything at once would be empty before the reply has even started.)
+    """
+
+    core = None
+
+    def read(self, timeout=0.5):
+        time.sleep(0.01)
+        if self.core is not None and self.core.state != "speaking":
+            return None
+        return self.frames.pop(0) if self.frames else None
+
+
+def barge_loop(data_dir, mic_frames, reply=None, seconds_per_sound=0.05, **options):
+    reply = reply or " ".join(f"This is sentence number {n}." for n in range(30))
+    mic = MicWhileSpeaking(mic_frames)
+    mic.frontend = FakeFrontEnd()
+    player = FakePlayer(seconds_per_sound=seconds_per_sound)
+    core, loop, events = make_loop(data_dir, heard="tell me a story", mic=mic, player=player,
+                                   decide=Decision(text=reply), **options)
+    mic.core = core
+    loop.vad = FakeVad()
+    return core, loop, events, player
+
+
+def test_speaking_over_the_assistant_stops_it_at_once(data_dir):
+    # The reply would take 1.5 seconds. The user starts to talk after about 0.2 seconds.
+    core, loop, events, player = barge_loop(data_dir, quiet(3) + loud(5) + quiet(3))
+    started = time.time()
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert time.time() - started < 1.0 and player.stopped and len(player.played) < 30
+    assert any(e["type"] == "interrupted" for e in events)
+    # It now listens, and the user's first words are already in the recording.
+    assert loop._follow_up > 0 and loop._wait_for_trigger() == "follow"
+    loop.mic = FakeMic(loud(5) + quiet(25))
+    audio = loop._record(follow_up=loop._follow_up)
+    assert audio is not None and len(audio) >= (3 + 5) * FRAME
+    assert loop._interruption is None
+
+
+def test_leftover_echo_of_its_own_voice_does_not_interrupt(data_dir):
+    """Sound that rises and falls like the speakers is the assistant itself."""
+    core, loop, events, player = barge_loop(data_dir, quiet(2) + loud(30),
+                                            reply="One. Two. Three.")
+    loop.mic.frontend.likeness = 0.8
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert len(player.played) == 3 and not player.stopped
+
+
+def test_a_quiet_far_away_sound_does_not_interrupt(data_dir):
+    faint = [(np.sin(np.arange(FRAME) / 5.0) * 300).astype(np.int16) for _ in range(30)]
+    core, loop, events, player = barge_loop(data_dir, quiet(2) + faint,
+                                            reply="One. Two. Three.")
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert len(player.played) == 3 and not player.stopped
+
+
+def test_one_noisy_frame_does_not_interrupt(data_dir):
+    noise = quiet(3) + loud(1) + quiet(3) + loud(2) + quiet(40)     # a click, a cough
+    core, loop, events, player = barge_loop(data_dir, noise, reply="One. Two. Three.")
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert len(player.played) == 3 and not player.stopped
+    assert not any(e["type"] == "interrupted" for e in events)
+
+
+def test_no_barge_in_without_echo_cancellation(data_dir):
+    """Without the echo canceller the assistant would hear itself, so it does not try."""
+    core, loop, events, player = barge_loop(data_dir, quiet(2) + loud(30),
+                                            reply="One. Two. Three.")
+    loop.mic.frontend = None
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert len(player.played) == 3 and not player.stopped
+
+    core, loop, events, player = barge_loop(data_dir, quiet(2) + loud(30),
+                                            reply="One. Two. Three.")
+    core.settings.set("barge_in", False)                            # or when switched off
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert len(player.played) == 3 and not player.stopped
+
+
+def test_a_typed_commands_spoken_reply_can_be_interrupted_too(data_dir):
+    core, loop, events, player = barge_loop(data_dir, quiet(2) + loud(5))
+    core.set_state("speaking", "laptop")              # as while a typed command is answered
+    assert loop._wait_for_trigger() == "follow" and player.stopped
+
+
+def test_a_reply_playing_on_a_phone_is_not_interrupted_by_the_laptop_microphone(data_dir):
+    core, loop, events, player = barge_loop(data_dir, quiet(2) + loud(6) + quiet(2))
+    core.set_state("speaking", "phone-1")
+    threading.Timer(0.3, lambda: setattr(loop, "_running", False)).start()
+    assert loop._wait_for_trigger() is None and not player.stopped
+
+
+@pytest.mark.parametrize("words", ["stop", "Stop.", "quiet", "be quiet", "chup", "Chup!", "bas",
+                                   "bas karo", "ruk jao", "Ruk jao.", "चुप", "बस", "रुक जाओ",
+                                   "Assistant stop", "hey assistant, stop please", "ruko"])
+def test_stop_words(words):
+    assert language.is_stop_command(words, "Assistant")
+
+
+@pytest.mark.parametrize("words", ["stop the timer", "open chrome", "bas ek kaam karo aur batao",
+                                   "quiet music chalao", "", "what does chup mean in hindi"])
+def test_not_stop_words(words):
+    assert not language.is_stop_command(words, "Assistant")
+
+
+def test_a_spoken_stop_word_is_not_sent_to_the_ai(data_dir):
+    core, loop, events = make_loop(data_dir, heard="chup")
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert loop.speaker.said == [] and loop._follow_up == 0.0
+    assert any(e["type"] == "stopped" for e in events)
+    assert not any(e["type"] in ("heard", "reply") for e in events)
+    assert core.memory.recent_turns() == []
+
+
+def test_stop_word_cancels_a_waiting_question(data_dir, monkeypatch, tmp_path):
+    laptop = FakeLaptop(monkeypatch, tmp_path)
+    core, loop, _ = make_loop(data_dir, heard="close chrome",
+                              decide=call("close_app", app="chrome"))
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert core.brain.pending() is not None
+    loop.transcriber.text = "bas"
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert core.brain.pending() is None and laptop.did("quit_app") == []
+
+
+# --- silent mode ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("words, expected", [
+    ("don't talk", True), ("Do not talk.", True), ("silent mode", True), ("mat bolo", True),
+    ("Mat bolo please", True), ("मत बोलो", True), ("silent mode on karo", True),
+    ("you can talk", False), ("You can talk now.", False), ("silent mode off", False),
+    ("ab bolo", False), ("bol sakte ho", False), ("अब बोलो", False),
+    ("open chrome", None), ("what is silent mode and how does it work exactly please", None),
+    ("bolo", None),          # a bare "bolo" only counts while silent (next test)
+])
+def test_silent_mode_phrases(words, expected):
+    assert language.silent_request(words, silent_now=False) is expected
+
+
+def test_bare_bolo_ends_silent_mode_only_when_silent():
+    assert language.silent_request("bolo", silent_now=True) is False
+    assert language.silent_request("बोलो", silent_now=True) is False
+    assert language.silent_request("bolo", silent_now=False) is None
+
+
+@pytest.mark.parametrize("mode", ["auto", "free"])
+def test_silent_mode_by_voice(data_dir, mode):
+    core, loop, events = make_loop(data_dir, heard="mat bolo")
+    core.settings.set("ai_mode", mode)
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert core.settings.get("silent_mode") is True
+    assert loop.speaker.said == []                         # the answer itself is text only
+    reply = next(e for e in events if e["type"] == "reply")
+    assert "साइलेंट मोड" in reply["text"] and reply["actions"][0]["action"] == "set_silent_mode"
+    assert any(e["type"] == "settings" and e["silent"] is True for e in events)
+    assert core.log.recent()[0]["action"] == "set_silent_mode"      # it went through the gate
+
+    # Other commands are now answered in text only.
+    loop.transcriber.text = "what is the capital of France"
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert loop.speaker.said == []
+
+    # "You can talk" switches the voice back on, and that answer is spoken.
+    loop.transcriber.text = "you can talk"
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert core.settings.get("silent_mode") is False
+    assert loop.speaker.said == ["I am speaking again."]
+    assert all(p.count("pick_action") == 1 for p in core.router.providers.values()
+               if p.name == ("claude" if mode == "auto" else "gemini"))
+
+
+def test_silent_mode_from_the_settings_switch(data_dir):
+    from assistant.server.app import create_app
+    from .test_server import browser
+
+    core, loop, events = make_loop(data_dir)
+    laptop = browser(core, app=create_app(core))
+    assert laptop.put("/api/settings", json={"silent_mode": True}).status_code == 200
+    assert laptop.get("/api/state").json()["silent_mode"] is True
+    assert any(e["type"] == "settings" and e["silent"] is True for e in events)
+    loop._handle(np.zeros(16000, dtype=np.float32))
+    assert loop.speaker.said == []
+
+
+def test_typed_stop_word_stops_the_voice(data_dir):
+    from assistant.server.app import create_app
+    from .test_server import browser
+
+    core, loop, events = make_loop(data_dir)
+    laptop = browser(core, app=create_app(core))
+    assert laptop.post("/api/command", json={"text": "chup"}).json() == {"text": "", "stopped": True}
+    assert all(p.log == [] for p in core.router.providers.values())

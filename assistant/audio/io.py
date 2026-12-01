@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import queue
 import threading
+import time
 import wave
 
 import numpy as np
@@ -17,24 +18,72 @@ FRAME = 1280            # samples per microphone frame (80 ms)
 
 
 class Mic:
-    """Reads the laptop microphone as small frames of 16-bit samples."""
+    """Reads the laptop microphone as small frames of 16-bit samples.
 
-    def __init__(self):
+    The sound arrives in pieces of 10 ms. A small thread cleans each piece
+    (echo, noise, gain: see frontend.py) and joins them into frames of 80 ms.
+    That thread never waits for the rest of the app, so the cleaning always
+    runs in step with the real microphone.
+    """
+
+    PIECE = SAMPLE_RATE // 100       # 10 ms
+
+    def __init__(self, frontend=None):
+        self.frontend = frontend
+        self._raw: queue.Queue = queue.Queue(maxsize=3000)
         self._queue: queue.Queue = queue.Queue(maxsize=400)
         self._stream = None
+        self._thread: threading.Thread | None = None
+        self._running = False
+        self.last_frame_at = 0.0         # when the last frame arrived (to notice a dead microphone)
+        self.restarts = 0
 
     def start(self) -> None:
         import sounddevice as sd
 
         def on_audio(indata, frames, time_info, status) -> None:
             try:
-                self._queue.put_nowait(indata[:, 0].copy())
+                self._raw.put_nowait(indata[:, 0].copy())
             except queue.Full:
-                pass   # nobody is reading right now: drop the frame
+                pass   # the cleaning thread has stopped: drop the sound
 
         self._stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16",
-                                      blocksize=FRAME, callback=on_audio)
+                                      blocksize=self.PIECE, callback=on_audio)
         self._stream.start()
+        self.last_frame_at = time.time()
+        if not self._running:
+            self._running = True
+            self._thread = threading.Thread(target=self._clean, daemon=True, name="microphone")
+            self._thread.start()
+
+    def _clean(self) -> None:
+        """Clean each piece as it arrives and hand out whole frames."""
+        parts: list[np.ndarray] = []
+        count = 0
+        while self._running:
+            try:
+                piece = self._raw.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            frontend = self.frontend
+            if frontend is not None and len(piece) == self.PIECE:
+                try:
+                    piece = frontend.process(piece)
+                except Exception:
+                    self.frontend = None     # cleaning failed: carry on with the plain sound
+            parts.append(piece)
+            count += len(piece)
+            if count >= FRAME:
+                joined = np.concatenate(parts)
+                parts, count = ([joined[FRAME:]], len(joined) - FRAME) if len(joined) > FRAME \
+                    else ([], 0)
+                self.last_frame_at = time.time()
+                if self._queue.full():
+                    try:
+                        self._queue.get_nowait()   # nobody is reading: keep only the newest sound
+                    except queue.Empty:
+                        pass
+                self._queue.put_nowait(joined[:FRAME])
 
     def read(self, timeout: float = 0.5) -> np.ndarray | None:
         try:
@@ -50,34 +99,124 @@ class Mic:
             except queue.Empty:
                 return
 
+    def alive(self, within: float = 3.0) -> bool:
+        """False when the microphone has stopped giving sound."""
+        return self._stream is not None and time.time() - self.last_frame_at < within
+
+    def close_stream(self) -> None:
+        """Close the microphone itself (its light in the menu bar goes off)."""
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            try:
+                stream.abort()
+                stream.close()
+            except Exception:
+                pass
+
+    def restart(self) -> None:
+        """Open the microphone again after it stopped (unplugged, or the system took it)."""
+        self.close_stream()
+        self.restarts += 1
+        self.start()
+
     def stop(self) -> None:
-        if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
+        self._running = False
+        self.close_stream()
 
 
 class Player:
-    """Plays sound on the laptop speakers. stop() cuts it off mid-sentence."""
+    """Plays sound on the laptop speakers. stop() cuts it off mid-sentence.
 
-    def __init__(self):
+    Every small piece is also shown to the echo canceller just before it
+    plays, so the microphone can ignore the assistant's own voice. The
+    speakers stay open between the sentences of one reply: the echo canceller
+    works best when the path from speaker to microphone does not change.
+    """
+
+    RATE = 24000             # the voice model's sample rate
+    PIECE = RATE // 100      # 10 ms
+    CLOSE_AFTER = 4.0        # seconds of silence before the speakers are released
+
+    def __init__(self, frontend=None):
+        self.frontend = frontend
         self._stop = threading.Event()
+        self._lock = threading.Lock()        # one sound at a time
+        self._stream = None
+        self._idle_since = 0.0
+        self._closer: threading.Thread | None = None
+        self.playing = False
+
+    def _open(self):
+        import sounddevice as sd
+
+        if self._stream is None:
+            self._stream = sd.OutputStream(samplerate=self.RATE, channels=1, dtype="float32",
+                                           latency="low")
+            self._stream.start()
+        if self._closer is None or not self._closer.is_alive():
+            self._closer = threading.Thread(target=self._close_when_idle, daemon=True,
+                                            name="speakers")
+            self._closer.start()
+        return self._stream
+
+    def _close_when_idle(self) -> None:
+        while True:
+            time.sleep(1.0)
+            with self._lock:
+                if self._stream is None:
+                    return
+                if time.time() - self._idle_since > self.CLOSE_AFTER:
+                    self._close()
+                    return
+
+    def _close(self) -> None:
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            try:
+                stream.abort()
+                stream.close()
+            except Exception:
+                pass
 
     def play(self, samples: np.ndarray, rate: int) -> bool:
         """Play and wait until done. Returns False if it was stopped early."""
-        import sounddevice as sd
-
+        samples = np.asarray(samples, dtype=np.float32).reshape(-1)
+        if rate != self.RATE:
+            samples = resample(samples, rate, self.RATE)
+        samples = samples.reshape(-1, 1)
         self._stop.clear()
-        samples = np.asarray(samples, dtype=np.float32).reshape(-1, 1)
-        with sd.OutputStream(samplerate=rate, channels=1, dtype="float32") as out:
-            for start in range(0, len(samples), 2048):
-                if self._stop.is_set():
-                    return False
-                out.write(samples[start:start + 2048])
+        with self._lock:
+            self.playing = True
+            try:
+                stream = self._open()
+                for start in range(0, len(samples), self.PIECE):
+                    if self._stop.is_set():
+                        self._close()        # drops what is still waiting in the speakers
+                        return False
+                    chunk = samples[start:start + self.PIECE]
+                    frontend = self.frontend
+                    if frontend is not None:
+                        try:
+                            frontend.played(chunk, self.RATE)
+                        except Exception:
+                            self.frontend = None
+                    stream.write(chunk)
+            finally:
+                self.playing = False
+                self._idle_since = time.time()
         return True
 
     def stop(self) -> None:
         self._stop.set()
+
+    def close(self) -> None:
+        """Stop and release the speakers (used when the app shuts down)."""
+        self._stop.set()
+        if self._lock.acquire(timeout=1.0):
+            try:
+                self._close()
+            finally:
+                self._lock.release()
 
 
 def record_clip(seconds: float) -> np.ndarray:

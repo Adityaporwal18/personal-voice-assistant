@@ -51,7 +51,11 @@ class Brain:
         with self._lock:
             lang = language.detect(text)
             self.core.last_lang[source.device] = lang
-            reply = self._answer_pending(text, source, lang, on_text, on_reset)
+            reply = self._stop_word(text, source, lang, on_text)
+            if reply is None:
+                reply = self._answer_pending(text, source, lang, on_text, on_reset)
+            if reply is None:
+                reply = self._voice_switch(text, source, lang, on_text)
             if reply is None:
                 reply = self._mode_switch(text, source, on_text)
             if reply is None:
@@ -114,6 +118,45 @@ class Brain:
         self._publish(outcome)
         return self._reply_for(pending["text"], "", [outcome], pending["provider"],
                                on_text, on_reset)
+
+    # --- "stop", and silent mode ---------------------------------------------
+
+    def _stop_word(self, text, source, lang, on_text) -> Reply | None:
+        """ "Stop", "chup", "bas": nothing to do here except cancel a waiting question.
+
+        The voice itself is stopped by the part that plays it. This rule only
+        makes sure the word is never sent to the AI as if it were a command.
+        """
+        if not language.is_stop_command(text, self.core.settings.name):
+            return None
+        pending = self._pending
+        if pending is not None and pending["device"] == source.device:
+            self._pending = None
+            self.core.log.add(pending["action"].name, pending["args"], "denied",
+                              "the user said stop", pending["provider"], pending["device"])
+            self.core.events.publish("action", action=pending["action"].name,
+                                     status="denied", message="Cancelled")
+            return self._fixed(prompts.phrase(lang, "cancelled"), on_text)
+        return Reply(stopped=True)
+
+    def _voice_switch(self, text, source, lang, on_text) -> Reply | None:
+        """ "Don't talk" and "you can talk" are understood here in code.
+
+        Like the mode switches, the request still goes through the safety
+        gate and the action log.
+        """
+        silent_now = bool(self.core.settings.get("silent_mode"))
+        wanted = language.silent_request(text, silent_now)
+        if wanted is None:
+            return None
+        outcome = self._do(ToolCall("set_silent_mode", {"on": wanted}), text, source, lang,
+                           "rule", on_text)
+        self._publish(outcome)
+        said = (prompts.phrase(lang, "silent_on" if wanted else "silent_off")
+                if outcome.status == "done" else outcome.message)
+        if on_text:
+            on_text(said)
+        return Reply(text=said, provider="", outcomes=[outcome])
 
     # --- spoken mode switches ------------------------------------------------
 

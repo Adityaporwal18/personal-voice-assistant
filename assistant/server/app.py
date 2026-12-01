@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 
 from .. import __version__, language, prompts
+from ..actions.control import publish_settings
 from ..actions.registry import REGISTRY
 from ..config import data_dir, env, phone_port
 from ..providers import is_online
@@ -37,7 +38,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 # Settings a paired phone may change. Everything else needs the laptop.
 PHONE_SETTINGS = {"ai_mode", "private_mode", "accent", "language", "voice_en", "voice_hi",
-                  "voice_speed", "home_city", "extra_words", "camera_language"}
+                  "voice_speed", "home_city", "extra_words", "camera_language", "silent_mode"}
 PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "tailscale-user-login")
 MAX_UPLOAD = 12 * 1024 * 1024
 VOICE_SAMPLES_NEEDED = 5
@@ -155,6 +156,7 @@ def create_app(core, runtime=None) -> FastAPI:
             "mode": settings.get("ai_mode"),
             "effective_mode": settings.effective_mode,
             "private_mode": settings.get("private_mode"),
+            "silent_mode": settings.get("silent_mode"),
             "accent": settings.get("accent"),
             "state": core.state,
             "device": {"id": who.device, "name": who.name, "local": who.local},
@@ -190,6 +192,11 @@ def create_app(core, runtime=None) -> FastAPI:
         text = body.text.strip()[:1000]
         if not text:
             raise HTTPException(400, "Type a command first.")
+        if language.is_stop_command(text, core.settings.name) and core.brain.pending() is None:
+            # "stop", "chup", "bas": silence the reply that is being spoken.
+            stop_all()
+            core.events.publish("stopped", device=who.device)
+            return {"text": "", "stopped": True}
         core.events.publish("heard", text=text, device=who.device)
         reply = responder.respond(text, Source(device=who.device, local=who.local),
                                   play_for(who, body.speak))
@@ -240,11 +247,14 @@ def create_app(core, runtime=None) -> FastAPI:
         runtime.loop.push_to_talk()
         return {"ok": True}
 
-    @app.post("/api/stop")
-    def stop(who: Client = Depends(client)):
+    def stop_all() -> None:
         if runtime is not None and runtime.loop is not None:
             runtime.loop.stop_speaking()
         responder.stop()
+
+    @app.post("/api/stop")
+    def stop(who: Client = Depends(client)):
+        stop_all()
         return {"ok": True}
 
     @app.post("/api/confirm")
@@ -276,7 +286,7 @@ def create_app(core, runtime=None) -> FastAPI:
         source = Source(device=who.device, local=who.local)
         play = play_for(who)
         speech = None
-        if play and responder.speaker:
+        if play and responder.speaker and not core.settings.get("silent_mode"):
             from ..audio.tts import SpeechQueue
 
             speech = SpeechQueue(responder.speaker, play)
@@ -339,9 +349,9 @@ def create_app(core, runtime=None) -> FastAPI:
             unknown = runtime.rename(core.settings.name)
         if "ai_mode" in clean or "private_mode" in clean:
             core.router.clear_cooldowns()
-        core.events.publish("settings", name=core.settings.name,
-                            mode=core.settings.effective_mode,
-                            accent=core.settings.get("accent"))
+        if "echo_cancellation" in clean and runtime is not None and runtime.frontend is not None:
+            runtime.frontend.echo = bool(clean["echo_cancellation"])
+        publish_settings(core)
         return {"settings": core.settings.all(), "wake_unknown_words": unknown}
 
     @app.get("/api/actions")

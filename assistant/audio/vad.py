@@ -30,6 +30,67 @@ class EnergyVad:
         pass
 
 
+class SileroVad:
+    """The Silero voice detector: a small model that tells speech from other sound.
+
+    Unlike the loudness rule, it is not fooled by a fan, a door or music, and
+    it still hears a quiet voice. It runs on the laptop and costs almost
+    nothing: well under a millisecond per frame.
+    """
+
+    WINDOW = 512        # the model looks at 32 ms at a time
+    CONTEXT = 64        # plus the end of the piece before
+
+    def __init__(self, session=None):
+        self._session = session
+        self.reset()
+
+    def load(self) -> None:
+        import onnxruntime as ort
+
+        from . import models
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        options.log_severity_level = 3
+        self._session = ort.InferenceSession(
+            str(models.path("silero_vad")), sess_options=options,
+            providers=["CPUExecutionProvider"])
+
+    def ready(self) -> bool:
+        return self._session is not None
+
+    def clone(self) -> "SileroVad":
+        """A second detector that shares the model but has its own memory."""
+        return SileroVad(self._session)
+
+    def reset(self) -> None:
+        self._state = np.zeros((2, 1, 128), dtype=np.float32)
+        self._context = np.zeros(self.CONTEXT, dtype=np.float32)
+        self._rest = np.zeros(0, dtype=np.float32)
+        self._last = 0.0
+
+    def feed(self, frame: np.ndarray) -> float:
+        """Give one frame of 16-bit samples. Returns how likely it is speech (0 to 1)."""
+        samples = np.concatenate([self._rest, frame.astype(np.float32) / 32768.0])
+        best = None
+        while len(samples) >= self.WINDOW:
+            piece, samples = samples[:self.WINDOW], samples[self.WINDOW:]
+            out, self._state = self._session.run(None, {
+                "input": np.concatenate([self._context, piece])[None],
+                "state": self._state,
+                "sr": np.array(SAMPLE_RATE, dtype=np.int64),
+            })
+            self._context = piece[-self.CONTEXT:]
+            value = float(out[0][0])
+            best = value if best is None else max(best, value)
+        self._rest = samples
+        if best is not None:
+            self._last = best
+        return self._last
+
+
 class Endpointer:
     """Collects one spoken command.
 
