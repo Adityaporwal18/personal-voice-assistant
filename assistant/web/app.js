@@ -196,7 +196,12 @@ function onEvent(event) {
     case "settings":
       applyIdentity(event.name, event.accent);
       $("p-mode").textContent = event.mode;
-      if (store.info && event.silent !== undefined) { store.info.silent_mode = event.silent; renderBadges(); }
+      if (store.info && event.silent !== undefined) {
+        store.info.silent_mode = event.silent;
+        store.info.mic_muted = !!event.mic_muted;
+        renderBadges();
+        renderParts();
+      }
       break;
     case "interrupted":
       if (mine(event)) stopSound();
@@ -212,6 +217,10 @@ function onEvent(event) {
       toast("Intruder alert: someone who is not you tried to give a command. See the Security screen.", true);
       notice("Intruder alert: a voice or face that is not yours tried to give a command. The photo and sound are on the Security screen.");
       if (activeScreen() === "security") loadIntruders();
+      break;
+    case "health":
+      // The microphone or the wake listener was restarted, or could not be.
+      toast(event.detail, event.status !== "done");
       break;
     case "learned":
       if (mine(event)) toast(`Learned for next time: "${event.heard}" means "${event.meant}".`);
@@ -279,7 +288,15 @@ function showPending(pending) {
 function renderBadges() {
   $("badge-silent").hidden = !store.info?.silent_mode;
   if ($("set-silent_mode")) $("set-silent_mode").checked = !!store.info?.silent_mode;
+  $("badge-muted").hidden = !store.info?.mic_muted;
+  if ($("set-mic_muted")) $("set-mic_muted").checked = !!store.info?.mic_muted;
+  $("mic-button").classList.toggle("muted", !!store.info?.mic_muted);
 }
+
+$("badge-muted").addEventListener("click", async () => {
+  if (!store.me.local) { toast("Unmute the microphone on the laptop itself."); return; }
+  await run(() => api("/api/mic/mute", { method: "POST", body: { muted: false } }));
+});
 
 $("badge-silent").addEventListener("click", async () => {
   if (await saveSetting("silent_mode", false)) toast("I am speaking again.");
@@ -304,7 +321,8 @@ function updateOrb() {
   const name = store.info?.name || "Assistant";
   const parts = store.info?.parts || {};
   const wakeWorks = store.me.local && parts.wake && parts.microphone && !parts.microphone_silent;
-  const idleLine = wakeWorks ? `Say "Hey ${name}"` : "Tap the orb to talk";
+  const idleLine = store.info?.mic_muted && store.me.local ? "Microphone muted"
+    : wakeWorks ? `Say "Hey ${name}"` : "Tap the orb to talk";
   $("state-line").textContent = {
     idle: store.info?.parts?.loading ? "Loading the voice models" : idleLine,
     listening: "Listening",
@@ -346,6 +364,7 @@ async function talk() {
   if (store.recording) { stopRecording(); return; }
   // On the laptop, the backend listens with the laptop microphone.
   if (store.me.local && store.info?.parts?.microphone) {
+    if (store.info.mic_muted) { toast("The microphone is muted. Click the badge, or press Control+Option+M, to unmute."); return; }
     await run(() => api("/api/talk", { method: "POST" }));
     return;
   }
@@ -379,7 +398,35 @@ async function startRecording() {
   recorder.media = new MediaRecorder(recorder.stream);
   recorder.media.ondataavailable = (event) => { if (event.data.size) recorder.chunks.push(event.data); };
   recorder.media.onstop = uploadRecording;
-  recorder.media.// --- routines: a name and a list of actions ----------------------------------------------------------------
+  recorder.media.// --- health: is each part working? ------------------------------------------------------------------------
+
+function healthRow(item) {
+  const dot = item.ok === true ? "good" : item.ok === false ? "bad" : "";
+  return `<li data-part="${esc(item.part)}"><span class="dot ${dot}"></span>
+    <span class="grow">${esc(item.label)}<small>${esc(item.detail)}</small></span>
+    ${store.me.local ? `<button class="btn" data-test="${esc(item.part)}">Test</button>` : ""}</li>`;
+}
+
+async function loadHealth() {
+  const data = await run(() => api("/api/health"));
+  if (!data) return;
+  $("health-list").innerHTML = data.items.map(healthRow).join("");
+  $("hotkey-hint").textContent = data.hotkey.ready
+    ? `Press ${data.hotkey.label} anywhere on the laptop to mute or unmute the microphone. While it is muted, a badge shows on the Home screen and nothing is heard, not even the wake phrase.`
+    : `The mute hotkey (${data.hotkey.label}) is not active. You can still mute with the switch above.`;
+}
+
+$("health-list").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-test]");
+  if (!button) return;
+  button.disabled = true;
+  button.textContent = "Testing";
+  const result = await run(() => api("/api/health/test", { method: "POST", body: { part: button.dataset.test } }));
+  if (result) button.closest("li").outerHTML = healthRow(result);
+  else { button.disabled = false; button.textContent = "Test"; }
+});
+
+// --- routines: a name and a list of actions ----------------------------------------------------------------
 
 async function loadRoutines() {
   const routines = await run(() => api("/api/routines"));
@@ -674,7 +721,8 @@ function renderParts() {
   const parts = store.info?.parts || {};
   const security = store.info?.security || {};
   const micWorks = parts.microphone && !parts.microphone_silent;
-  setDot("p-mic", micWorks, parts.microphone_silent ? "Microphone blocked"
+  setDot("p-mic", micWorks && !store.info?.mic_muted, store.info?.mic_muted ? "Microphone muted"
+    : parts.microphone_silent ? "Microphone blocked"
     : parts.microphone ? "Microphone on" : "Microphone off");
   if (parts.microphone_silent && store.me.local) {
     notice("The microphone gives only silence. Allow the microphone for your terminal app in System Settings, Privacy and Security, Microphone. Then restart the assistant.");
@@ -1188,7 +1236,7 @@ $("pin-form").addEventListener("submit", async (event) => {
 // Settings that are a plain on/off switch: the input is called "set-<key>".
 const SWITCHES = ["wake_enabled", "phone_access", "voice_lock", "face_unlock", "private_mode",
   "silent_mode", "barge_in", "echo_cancellation", "noise_suppression", "auto_gain", "cloud_stt",
-  "think_ahead", "live_transcript", "intruder_alert", "share_active_app"];
+  "think_ahead", "live_transcript", "intruder_alert", "share_active_app", "mic_muted", "mute_hotkey"];
 
 const MODE_HINTS = {
   auto: "Claude answers first. If it fails, Gemini, then Groq, then the offline model take over.",
@@ -1248,6 +1296,7 @@ async function loadSettings() {
 
     store.actions = actions;
     loadRoutines();
+    loadHealth();
     const groups = {};
     for (const action of actions) (groups[action.group] ??= []).push(action);
     $("action-groups").innerHTML = Object.entries(groups).map(([group, list]) => `

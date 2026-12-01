@@ -47,6 +47,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.6 3 2.7-2.700-1.300-1.300-2.700 2.700-2.700-2.700-1.300 1.300 2.700 2.700-2.700 2.700 1.300 1.300 2.700-2.700 2.700 2.700 1.300-1.300L16.600 12Z"/></svg>
           <span>Silent mode</span>
         </button>
+        <button class="badge" id="badge-muted" hidden title="The microphone is muted: nothing is heard, not even the wake phrase. Click to unmute, or press Control+Option+M.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.100A7 7 0 0 0 19 12h-2ZM3.300 4.700 4.700 3.300l16 16-1.400 1.400-16-16Z"/></svg>
+          <span>Microphone muted</span>
+        </button>
       </div>
       <div class="transcript" id="transcript" aria-live="polite">
         <p class="heard" id="t-heard"></p>
@@ -365,6 +369,17 @@
             </span>
           </label>
           <p class="hint">Every action the AI picks is checked against its schema by this app before it runs. "Always" also makes the AI service itself hold each call to the schema, which adds about one second per command with Claude.</p>
+        </article>
+
+        <article class="card wide">
+          <h2>Health</h2>
+          <p>Green means it works, red means it does not, grey means not tested yet. "Test" really tries the part.</p>
+          <ul class="health-list" id="health-list"></ul>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="set-mic_muted" class="laptop-only"><span></span>Mute the microphone</label>
+            <label class="switch"><input type="checkbox" id="set-mute_hotkey" class="laptop-only"><span></span>Mute hotkey (needs a restart)</label>
+          </div>
+          <p class="hint" id="hotkey-hint"></p>
         </article>
 
         <article class="card wide">

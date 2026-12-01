@@ -68,6 +68,10 @@ DEFAULTS: dict[str, object] = {
     "phone_access": True,
     # How many past exchanges the brain sees.
     "memory_turns": 6,
+    # The microphone is switched off (by the hotkey, or the badge in the app).
+    "mic_muted": False,
+    # A system-wide hotkey, Control+Option+M, that mutes and unmutes the microphone.
+    "mute_hotkey": True,
     # Keep a photo and the sound when a stranger's voice or face tries a command.
     "intruder_alert": True,
     # Tell the AI which app is in front, so "close this" and "save this" work.

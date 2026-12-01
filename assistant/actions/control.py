@@ -109,7 +109,8 @@ def publish_settings(core) -> None:
     core.events.publish("settings", name=core.settings.name,
                         mode=core.settings.effective_mode,
                         accent=core.settings.get("accent"),
-                        silent=bool(core.settings.get("silent_mode")))
+                        silent=bool(core.settings.get("silent_mode")),
+                        mic_muted=bool(core.settings.get("mic_muted")))
 
 
 @action("set_silent_mode", GROUP,

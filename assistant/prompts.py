@@ -117,6 +117,10 @@ PHRASES = {
         "which_one": "Did you mean {first}, or {second}?",
         "then": ", then ",
         "plan": "Okay. I will {steps}.",
+        "failed": "Sorry, something went wrong. Please try again.",
+        "not_heard": "Sorry, I could not turn that into words. Please say it again.",
+        "mic_muted": "The microphone is muted.",
+        "mic_on": "The microphone is on again.",
     },
     "hi": {
         "confirm": "क्या मैं यह करूँ: {what}? हाँ या ना बोलिए।",
@@ -135,6 +139,10 @@ PHRASES = {
         "which_one": "आपका मतलब {first} था, या {second}?",
         "then": ", फिर ",
         "plan": "ठीक है, मैं यह करूँगी: {steps}।",
+        "failed": "माफ़ कीजिए, कुछ गड़बड़ हो गई। फिर से कोशिश कीजिए।",
+        "not_heard": "माफ़ कीजिए, मैं इसे शब्दों में नहीं बदल पाई। फिर से बोलिए।",
+        "mic_muted": "माइक्रोफ़ोन बंद है।",
+        "mic_on": "माइक्रोफ़ोन फिर से चालू है।",
     },
 }
 

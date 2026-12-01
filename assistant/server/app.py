@@ -160,6 +160,7 @@ def create_app(core, runtime=None) -> FastAPI:
             "effective_mode": settings.effective_mode,
             "private_mode": settings.get("private_mode"),
             "silent_mode": settings.get("silent_mode"),
+            "mic_muted": settings.get("mic_muted"),
             "accent": settings.get("accent"),
             "state": core.state,
             "device": {"id": who.device, "name": who.name, "local": who.local},
@@ -393,12 +394,44 @@ def create_app(core, runtime=None) -> FastAPI:
             unknown = runtime.rename(core.settings.name)
         if "ai_mode" in clean or "private_mode" in clean:
             core.router.clear_cooldowns()
+        if "mic_muted" in clean and runtime is not None and hasattr(runtime, "set_muted"):
+            runtime.set_muted(clean["mic_muted"])
         if runtime is not None and {"echo_cancellation", "noise_suppression",
                                     "auto_gain"} & set(clean):
             runtime.apply_audio_settings()
         publish_settings(core)
         return {"settings": core.settings.all(), "wake_unknown_words": unknown,
                 "wake": runtime.wake_status() if runtime is not None else None}
+
+    @app.post("/api/mic/mute")
+    def mic_mute(body: dict, who: Client = Depends(laptop_only)):
+        """Mute or unmute the laptop microphone (the same as the hotkey)."""
+        wanted = bool(body.get("muted"))
+        if runtime is not None and hasattr(runtime, "set_muted"):
+            runtime.set_muted(wanted)
+        else:
+            core.settings.set("mic_muted", wanted)
+            publish_settings(core)
+        return {"muted": wanted}
+
+    @app.get("/api/health")
+    def health_status(who: Client = Depends(client)):
+        from .. import health
+
+        return {"items": health.status(core, runtime),
+                "hotkey": {"label": "Control+Option+M",
+                           "ready": bool(runtime and getattr(runtime, "hotkey", None)
+                                         and runtime.hotkey.ready)}}
+
+    @app.post("/api/health/test")
+    def health_test(body: dict, who: Client = Depends(laptop_only)):
+        """Really try one part: the microphone, the camera, the internet or an AI service."""
+        from .. import health
+
+        try:
+            return health.test(core, runtime, str(body.get("part", "")))
+        except KeyError as exc:
+            raise HTTPException(400, "There is no such part to test.") from exc
 
     @app.post("/api/mic/meter")
     def mic_meter(body: dict, who: Client = Depends(laptop_only)):

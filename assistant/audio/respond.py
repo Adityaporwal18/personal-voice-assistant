@@ -10,7 +10,7 @@ from __future__ import annotations
 import threading
 import time
 
-from .. import language
+from .. import language, prompts
 from ..types import Reply, Source
 from .tts import SpeechQueue
 
@@ -80,7 +80,14 @@ class Responder:
             try:
                 result["reply"] = core.brain.handle(text, source, on_text, on_reset)
             except Exception as exc:
+                # Never leave the user with silence: say, in their language,
+                # that it went wrong. The details go to the app and the log.
                 core.events.publish("error", message=f"Something went wrong: {exc}")
+                core.log.add("error", {}, "failed", str(exc)[:200], device=source.device)
+                said = prompts.phrase(core.reply_lang(source.device), "failed")
+                on_reset()
+                on_text(said)
+                result["reply"] = Reply(text=said, lang=language.voice_lang(said))
             finally:
                 if speech:
                     splitter.flush()

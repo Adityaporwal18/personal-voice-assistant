@@ -94,6 +94,10 @@ class VoiceLoop:
         # How loud the user's own voice is (learned from the wake phrase and
         # from each command), and when that was last heard.
         self._asked = False                 # the last reply was a question to the user
+        self._mic_closed = False            # the microphone is closed because it is muted
+        self._mic_retry_at = 0.0            # when to try opening a dead microphone again
+        self._wake_errors: list[float] = [] # when the wake listener last crashed
+        self.restarts = {"microphone": 0, "wake": 0}
         self._ahead: _Ahead | None = None   # work started during the pause that ended the command
         self._partial_busy = threading.Event()
         self._silence_wait = 0.0            # how long the pause was that ended the last recording
@@ -128,6 +132,8 @@ class VoiceLoop:
 
     def push_to_talk(self) -> None:
         """Start listening now, without the wake phrase."""
+        if self.muted():
+            return                     # the app shows that the microphone is muted
         if self.core.state in ("thinking", "speaking"):
             self.responder.stop()
         elif self.core.state == "idle":
@@ -185,9 +191,81 @@ class VoiceLoop:
                     self.core.wake_log.mark_false_wake()
             except Exception as exc:   # keep the loop alive whatever happens
                 self.core.events.publish("error", message=f"Voice loop: {exc}")
+                self._note("voice_loop", "failed", f"an error was caught and the loop went on: {exc}")
                 time.sleep(0.5)
             finally:
                 self.core.set_state("idle", LAPTOP)
+
+    # --- staying alive -----------------------------------------------------------
+
+    def muted(self) -> bool:
+        return bool(self.core.settings.get("mic_muted"))
+
+    def _follow_mute(self) -> bool:
+        """Close the microphone while it is muted, and open it again after. True while muted.
+
+        Closing it (not just ignoring its sound) makes the orange microphone
+        dot of macOS go away, so "muted" can be trusted.
+        """
+        closer = getattr(self.mic, "close_stream", None)
+        if self.muted():
+            if not self._mic_closed:
+                self._mic_closed = True
+                if closer:
+                    closer()
+            return True
+        if self._mic_closed:
+            self._mic_closed = False
+            self._open_mic("unmuted")
+        return False
+
+    def _open_mic(self, why: str) -> bool:
+        try:
+            if hasattr(self.mic, "restart"):
+                self.mic.restart()
+            else:
+                self.mic.start()
+            return True
+        except Exception as exc:
+            self._note("microphone", "failed", f"could not open the microphone ({why}): {exc}")
+            return False
+
+    def _note(self, part: str, status: str, detail: str) -> None:
+        """Write a line about the microphone or wake listener in the log, and tell the app."""
+        self.core.log.add(part, {}, status, detail[:200], device=LAPTOP)
+        self.core.events.publish("health", part=part, status=status, detail=detail[:200])
+
+    def _check_mic(self) -> None:
+        """The microphone gave no sound for three seconds: open it again."""
+        alive = getattr(self.mic, "alive", None)
+        if alive is None or alive() or time.time() < self._mic_retry_at:
+            return
+        self._mic_retry_at = time.time() + 5.0        # at most one try every five seconds
+        if self._open_mic("it stopped giving sound"):
+            self.restarts["microphone"] += 1
+            self._note("microphone", "done", "the microphone had stopped and was restarted")
+
+    def _hear_wake(self, frame: np.ndarray, stop_only: bool = False) -> str | None:
+        """Give a frame to the wake listener. If it crashes, set it up again and go on."""
+        try:
+            return self.wake.feed(frame, stop_only) if stop_only else self.wake.feed(frame)
+        except Exception as exc:
+            now = time.time()
+            self._wake_errors = [t for t in self._wake_errors if now - t < 60] + [now]
+            if len(self._wake_errors) > 3:
+                # It keeps crashing: stop using it. Push-to-talk still works.
+                self._note("wake", "failed", f"the wake listener keeps failing and is off: {exc}")
+                self.wake = None
+                return None
+            try:
+                self.wake.set_name(self.core.settings.name,
+                                   str(self.core.settings.get("wake_sounds_like")))
+                self.restarts["wake"] += 1
+                self._note("wake", "done", f"the wake listener crashed and was restarted: {exc}")
+            except Exception as again:
+                self._note("wake", "failed", f"the wake listener could not be restarted: {again}")
+                self.wake = None
+            return None
 
     def _wait_for_trigger(self) -> str | None:
         """Block until the wake phrase is heard or push-to-talk is pressed.
@@ -195,15 +273,22 @@ class VoiceLoop:
         Returns "wake", "talk", or "follow" when the assistant should simply
         keep listening (after its own reply, or after an interruption).
         """
-        if self._follow_up > 0:
+        if self._follow_up > 0 and not self.muted():
             return "follow"
+        self._follow_up = 0.0
         quiet_frames = 0
         while self._running:
+            if self._follow_mute():
+                # Muted: nothing is heard, not even the wake phrase or the button.
+                self._talk.clear()
+                time.sleep(0.2)
+                continue
             if self._talk.is_set():
                 self._talk.clear()
                 return "talk"
             frame = self.mic.read(timeout=0.2)
             if frame is None:
+                self._check_mic()
                 continue
             if self._capture is not None:
                 self._fill_capture(frame)
@@ -233,7 +318,7 @@ class VoiceLoop:
                     continue
                 self.wake.sensitivity = float(self.core.settings.get("wake_sensitivity"))
                 self.wake.threshold = float(self.core.settings.get("wake_threshold"))
-                heard = self.wake.feed(frame)
+                heard = self._hear_wake(frame)
                 if heard == "stop" and self.core.state != "idle":
                     self.responder.stop()      # a typed command's reply is being spoken
                 elif heard == "wake" and time.time() < self.wake_test_until:
@@ -307,6 +392,9 @@ class VoiceLoop:
         while self._running:
             frame = self.mic.read(timeout=0.5)
             if frame is None:
+                self._check_mic()
+                if self.muted():
+                    return None                # muted in the middle of a command
                 continue
             now = time.time()
             if now - last_level > 0.08:        # the orb moves with the voice
@@ -473,7 +561,15 @@ class VoiceLoop:
             return
 
         checked = time.time()
-        heard = ahead.heard if ahead is not None and ahead.heard is not None else self._hear(audio)
+        try:
+            heard = (ahead.heard if ahead is not None and ahead.heard is not None
+                     else self._hear(audio))
+        except Exception as exc:
+            # Speech to text failed (both the cloud and the laptop model): say so.
+            self._note("speech_to_text", "failed", str(exc))
+            if addressed:
+                self._speak_fixed(prompts.phrase(core.reply_lang(LAPTOP), "not_heard"))
+            return
         text = heard[0]
         if not text:
             if addressed:
@@ -540,7 +636,7 @@ class VoiceLoop:
         frame = self.mic.read(timeout=0.1)
         if frame is None:
             return False
-        if self.wake is not None and self.wake.feed(frame, stop_only=True) == "stop":
+        if self.wake is not None and self._hear_wake(frame, stop_only=True) == "stop":
             return True
         return self._speaking_here() and self._barged_in(frame)
 

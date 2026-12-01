@@ -28,6 +28,7 @@ class Runtime:
         self.responder = Responder(core, None)
         self.problems: dict[str, str] = {}
         self.loaded = threading.Event()
+        self.hotkey = None         # the helper for the system-wide mute hotkey
         self.warm = False          # True once every model has run once
         self.warm_seconds = 0.0
 
@@ -138,6 +139,8 @@ class Runtime:
 
             self._try("microphone", start_loop)
 
+        if voice and core.settings.get("mute_hotkey"):
+            self._try("mute_hotkey", self.start_hotkey)
         self.loaded.set()
         core.events.publish("status", **self.status())
         self.warm_up()
@@ -220,9 +223,48 @@ class Runtime:
             "microphone_silent": bool(self.loop and self.loop.silent),
             "camera": self.core.camera is not None,
             "barge_in": bool(self.loop and self.loop.can_barge_in()),
+            "mute_hotkey": bool(self.hotkey and self.hotkey.ready),
+            "restarts": dict(self.loop.restarts) if self.loop else {},
             "wake_unknown_words": list(self.wake.unknown_words) if self.wake else [],
             "problems": dict(self.problems),
         }
+
+    def start_hotkey(self) -> None:
+        from .hotkey import HotkeyHelper
+
+        self.hotkey = HotkeyHelper(self.toggle_mute)
+        self.hotkey.start()
+        if self.hotkey.problem:
+            raise RuntimeError(self.hotkey.problem)
+
+    def toggle_mute(self) -> bool:
+        return self.set_muted(not self.core.settings.get("mic_muted"))
+
+    def set_muted(self, muted: bool) -> bool:
+        """Mute or unmute the microphone, and make that visible and audible."""
+        from .actions import laptop
+        from .actions.control import publish_settings
+
+        core = self.core
+        core.settings.set("mic_muted", bool(muted))
+        if muted and self.loop is not None:
+            self.loop.stop_speaking()                 # also ends a recording in progress
+        core.log.add("microphone", {"muted": bool(muted)}, "done",
+                     "muted" if muted else "unmuted", device="laptop")
+        publish_settings(core)
+        lang = core.reply_lang("laptop")
+        from . import prompts
+
+        line = prompts.phrase(lang, "mic_muted" if muted else "mic_on")
+        laptop.notify(core.settings.name, line)
+        play = self.laptop_play()
+        if play is not None:
+            from .audio.io import DONE_SOUND, WAKE_SOUND, tone
+
+            # A falling sound for "off", a rising one for "on".
+            threading.Thread(target=play, args=(tone(DONE_SOUND if muted else WAKE_SOUND), 24000),
+                             daemon=True, name="mute-sound").start()
+        return bool(muted)
 
     def new_frontend(self):
         """The microphone cleaner, set up the way Settings says."""
@@ -282,6 +324,8 @@ class Runtime:
 
     def stop(self) -> None:
         """Stop the voice parts and release the microphone, speakers and camera."""
+        if self.hotkey is not None:
+            self.hotkey.stop()
         self.responder.stop()                 # cut off a reply that is being spoken
         if self.loop:
             self.loop.stop()                  # ends the loop and closes the microphone
