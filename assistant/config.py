@@ -38,6 +38,12 @@ def models_dir() -> Path:
     return path
 
 
+# Keep downloads from Hugging Face (speech and voice-lock models) inside the
+# project's models folder instead of the home folder.
+os.environ.setdefault("HF_HOME", str(Path(env("ASSISTANT_MODELS_DIR") or ROOT / "models") / "hf"))
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+
+
 def port() -> int:
     return int(env("ASSISTANT_PORT", "8765"))
 
