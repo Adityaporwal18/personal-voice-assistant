@@ -27,7 +27,13 @@ class Outcome:
     hi: str | None = None        # the message as a ready Hindi sentence, if the action has one
 
     def public(self) -> dict:
-        return {"action": self.action, "status": self.status, "message": self.message}
+        from . import cards
+
+        shown = {"action": self.action, "status": self.status, "message": self.message}
+        card = cards.build(self.action, self.status, self.message, self.data)
+        if card:
+            shown["card"] = card           # something to draw on the Home screen
+        return shown
 
 
 @dataclass

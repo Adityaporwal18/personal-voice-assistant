@@ -81,7 +81,8 @@ python scripts/autostart.py on     # and "off" to undo it
 - Say **"Hey Assistant"** (or "Hi Assistant", "Okay Assistant", or just "Assistant"), then say your command. You can also say both in one breath.
 - It waits 8 seconds for you to start, and a pause of 1.5 seconds ends the command. A short pause to think does not cut you off.
 - After its reply it keeps listening for 6 seconds, so a follow-up needs no wake phrase.
-- Or press the mic button, tap the orb, or press the Space key (push-to-talk).
+- Or press the mic button, tap the sphere, or press the Space key (push-to-talk).
+- Say **"clear"** to take the answer cards off the Home screen.
 - Or type a command in the box.
 - To cut it off while it speaks, just **start talking**. You can also say "stop", "quiet", "chup", "bas" or "ruk jao", press the Stop button, or press Escape.
 - **Silent mode:** say "don't talk", "silent mode" or "mat bolo" and it answers in text only, until you say "you can talk" or "bolo".
@@ -118,11 +119,15 @@ It replies in the language you used. Hindi and Hinglish replies are written in D
 
 | Screen | What is on it |
 | --- | --- |
-| Home | The orb, what you said, the reply, and what was done |
+| Home | The particle sphere, what you said, the reply word by word, and answer cards (weather, timer, lists, battery, web results, camera) |
 | Activity | Every command and the action taken for it, with done, blocked or failed. Also which speech engine heard it and how long each step took |
 | Camera | Live camera, a capture button, the answer shown over the picture, and an English / Hindi / Auto switch for the answer |
 | Security | Voice lock (with the match score), face unlock, PIN, private mode, intruder alerts, phones, and the action log |
 | Settings | Name, voices, language, speech to text, microphone, wake phrase (train and test it), listening times, AI provider, health, routines, and on/off switches for every action |
+
+## The look
+
+Settings, Look: three colours (Cyan, Amber, Violet), a light theme, **Reduce motion** (the sphere stands still and nothing slides; also used when your system asks for less motion), and soft sounds for wake, done and error. The sphere draws about 4,000 points on a laptop and about 2,000 on a phone, and uses fewer by itself if the device cannot keep up. Settings shows how many it draws and how smoothly.
 
 ## Security
 
@@ -195,10 +200,10 @@ The laptop does all the work. The phone is a remote: it records your voice and p
 2. On the laptop, open **Security**, type a name under Devices, and press **Add a phone**.
 3. Scan the QR code with the phone camera and open the link.
 4. The phone warns about the certificate, because the laptop made it itself. Tap **Advanced**, then **Proceed**.
-5. Allow the microphone when asked. Tap the orb to talk.
+5. Allow the microphone when asked. Tap **Start talking** once.
 6. In Chrome's menu, choose **Add to Home screen** to get an app icon.
 
-The wake phrase is a laptop feature. On the phone, tap the orb to talk.
+The wake phrase is a laptop feature. On the phone, one tap on **Start talking** starts a conversation. The microphone then stays open: ask, listen to the answer, and ask again without tapping. You can speak over an answer to interrupt it, or say "stop". The conversation ends when you say nothing for a few seconds after an answer, or when you tap **End conversation**. The waiting times are the ones under Listening in Settings. The screen stays on during a conversation.
 
 The QR code is shown once and holds a secret token for that phone. To remove a phone, press **Remove** next to it on the Security screen.
 
@@ -229,6 +234,8 @@ If the wake model does not know a name, Settings says so. The name then still wo
 In Settings, "Train my wake word" records you saying the wake phrase ten times and sets the level from that. "Test wake word" shows for 20 seconds what the listener hears and what it would do. The sensitivity slider trades speed against false wake-ups: at the low end every wake-up is checked a second time.
 
 ## Test it
+
+`python scripts/long_reply_check.py long` plays a reply of over a minute through the real voice model and speaker code, almost silently, with a pretend microphone, and reports any break in the voice, any beep and any false interruption. `python scripts/long_reply_check.py chat` does the same for a chat of 10 turns.
 
 ```bash
 python -m pytest                 # everything (about 40 seconds)

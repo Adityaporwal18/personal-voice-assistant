@@ -146,3 +146,11 @@ One tap starts a conversation that runs on the same voice loop as the laptop. Ch
 | A second tap | conversation ends at once |
 
 Tests: `tests/test_phone_talk.py` (12 tests) runs the conversation over the live connection with a paired phone token.
+
+### 3. Design: done
+
+Checked in Chrome against the real app: the sphere in all its states (idle, listening, thinking as three rings, speaking as ripples, blocked in red, the start-up fly-in with the name), words appearing one by one, the six kinds of answer card with real answers (weather for Kanpur, a timer ring, a to-do list, the battery, web results, a photo with its answer), "clear", the status strip, the camera scan line and the answer over the picture, the Activity timeline, the three colours, the light theme and Reduce motion. Measured on this laptop: 4,200 points at 60 frames a second. At phone width (412 pixels) nothing is wider than the screen on any of the five screens.
+
+Screenshots are in `docs/screenshots/`.
+
+Tests at the end of this run: all pass, the slow ones with the real models included.

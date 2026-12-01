@@ -67,8 +67,12 @@ DEFAULTS: dict[str, object] = {
     "auto_gain": True,
     # Language of camera and screen answers: auto follows the last command.
     "camera_language": "auto",
-    # Look of the app: cyan or amber.
+    # Look of the app: the accent colour, a light theme, less movement, and
+    # the app's own soft sounds (wake, done, error).
     "accent": "cyan",
+    "light_theme": False,
+    "reduce_motion": False,
+    "ui_sounds": True,
     # Let phones on the same Wi-Fi or Tailscale connect.
     "phone_access": True,
     # How many past exchanges the brain sees.
@@ -99,7 +103,7 @@ CHOICES: dict[str, set] = {
     "camera_language": {"auto", "en", "hi"},
     "strict_tools": {"retry", "always"},
     "ai_mode": {"auto", "paid", "free", "offline"},
-    "accent": {"cyan", "amber"},
+    "accent": {"cyan", "amber", "violet"},
     "voice_en": {"af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george"},
     "voice_hi": {"hf_alpha", "hf_beta", "hm_omega", "hm_psi"},
 }

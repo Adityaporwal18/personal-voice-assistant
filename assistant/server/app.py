@@ -40,7 +40,8 @@ from .hub import Connection, Hub
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 # Settings a paired phone may change. Everything else needs the laptop.
-PHONE_SETTINGS = {"ai_mode", "private_mode", "accent", "language", "voice_en", "voice_hi",
+PHONE_SETTINGS = {"ai_mode", "private_mode", "accent", "light_theme", "reduce_motion", "ui_sounds",
+                  "language", "voice_en", "voice_hi",
                   "voice_speed", "home_city", "extra_words", "camera_language", "silent_mode",
                   "contacts"}
 PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "tailscale-user-login")
@@ -163,6 +164,8 @@ def create_app(core, runtime=None) -> FastAPI:
             "silent_mode": settings.get("silent_mode"),
             "mic_muted": settings.get("mic_muted"),
             "accent": settings.get("accent"),
+            "look": {"light": settings.get("light_theme"), "calm": settings.get("reduce_motion"),
+                     "sounds": settings.get("ui_sounds")},
             "state": core.state_of(who.device),
             "device": {"id": who.device, "name": who.name, "local": who.local},
             # The waiting times of a conversation, for the app to show.

@@ -109,6 +109,9 @@ def publish_settings(core) -> None:
     core.events.publish("settings", name=core.settings.name,
                         mode=core.settings.effective_mode,
                         accent=core.settings.get("accent"),
+                        look={"light": bool(core.settings.get("light_theme")),
+                              "calm": bool(core.settings.get("reduce_motion")),
+                              "sounds": bool(core.settings.get("ui_sounds"))},
                         silent=bool(core.settings.get("silent_mode")),
                         mic_muted=bool(core.settings.get("mic_muted")))
 

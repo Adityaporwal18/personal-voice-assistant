@@ -5,6 +5,7 @@
 //   - one live connection (/ws) on which the backend pushes events and sound
 
 import { Orb } from "./orb.js";
+import { Sphere } from "./sphere.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (ch) => (
@@ -22,9 +23,24 @@ const store = {
   replyText: "",
   cameraMode: "describe",
   activityFilter: "all",
+  look: { light: false, calm: false, sounds: true },   // from Settings: theme, less motion, sounds
+  clockOffset: 0,      // the laptop's clock minus this device's clock, in seconds
+  cardsThisExchange: 0,
 };
 
-const orb = new Orb($("orb"));
+// The particle sphere. A browser that cannot draw it (no WebGL) gets the flat orb.
+function makeOrb() {
+  const sphere = Sphere.make($("sphere"));
+  if (sphere) return sphere;
+  $("sphere").hidden = true;
+  $("orb").hidden = false;
+  const flat = new Orb($("orb"));
+  flat.block = () => {};
+  flat.setCalm = () => {};
+  flat.stats = () => ({ points: 0, startedWith: 0, fps: 0, webgl: false });
+  return flat;
+}
+const orb = makeOrb();
 
 // --- talking to the backend ----------------------------------------------------
 
@@ -91,6 +107,7 @@ async function start() {
     await loadState();
   }
   localStorage.setItem("token", store.token);
+  playIntro();
   connect();
   refreshSystem();
   setInterval(refreshSystem, 5000);
@@ -105,6 +122,7 @@ async function loadState() {
   store.info = await api("/api/state");
   store.me = store.info.device;
   store.serverState = store.info.state;
+  applyLook(store.info.look);
   applyIdentity(store.info.name, store.info.accent);
   renderBadges();
   renderParts();
@@ -114,6 +132,34 @@ async function loadState() {
   // Controls that only work on the laptop are switched off on a phone.
   document.querySelectorAll(".laptop-only").forEach((el) => { el.disabled = !store.me.local; });
   document.querySelectorAll(".laptop-only-block").forEach((el) => el.classList.toggle("off", !store.me.local));
+}
+
+// The look: light or dark, and how much may move. "Reduce motion" is on when it
+// is switched on in Settings, or when the system asks for less motion.
+const systemCalm = window.matchMedia("(prefers-reduced-motion: reduce)");
+const isCalm = () => !!store.look.calm || systemCalm.matches;
+
+function applyLook(look) {
+  if (look) store.look = { ...store.look, ...look };
+  const root = document.documentElement;
+  root.dataset.theme = store.look.light ? "light" : "dark";
+  root.classList.toggle("calm", isCalm());
+  $("theme-color").content = store.look.light ? "#edf1f6" : "#05080d";
+  orb.setCalm(isCalm());
+  orb.refreshColor();
+}
+systemCalm.addEventListener("change", () => applyLook());
+
+// The start: the points fly in and form the sphere, with the assistant's name.
+function playIntro() {
+  if (isCalm()) return;
+  $("intro-name").textContent = store.info?.name || "Assistant";
+  const intro = $("intro");
+  intro.classList.remove("show");
+  void intro.offsetWidth;              // lets the animation start again
+  intro.classList.add("show");
+  // Once only: without this it would play again every time Home is opened.
+  intro.addEventListener("animationend", () => intro.classList.remove("show"), { once: true });
 }
 
 function applyIdentity(name, accent) {
@@ -183,7 +229,7 @@ function onEvent(event) {
     case "partial":
       // The words so far, while the user is still speaking.
       if (mine(event) && currentState() === "listening") {
-        $("t-heard").textContent = `${event.text} …`;
+        showWords($("t-heard"), `${event.text} …`);
         $("t-heard").classList.add("partial");
       }
       break;
@@ -197,7 +243,12 @@ function onEvent(event) {
       if (mine(event)) { store.replyText = ""; $("t-reply").textContent = ""; }
       break;
     case "action":
-      break;   // chips are drawn from the final reply
+      // Chips are drawn from the final reply. A card is shown as soon as its
+      // action is done, and a refused action makes the sphere flash red.
+      if (!mine(event)) break;
+      if (event.card) { addCard(event.card); store.cardsThisExchange += 1; }
+      if (event.status === "blocked" || event.status === "denied") showBlocked();
+      break;
     case "reply":
       if (mine(event)) finishExchange(event);
       break;
@@ -205,6 +256,7 @@ function onEvent(event) {
       if (mine(event)) { stopSound(); $("t-reply").classList.remove("streaming"); }
       break;
     case "rejected":
+      if (mine(event)) showBlocked();
       if (mine(event)) notice(event.pin_needed
         ? "Three voice checks in a row failed. Voice commands are off until you type your PIN on the Security screen."
         : `I did not recognise your voice (score ${Number(event.score).toFixed(2)}). Open Security and type your PIN to continue.`);
@@ -220,6 +272,7 @@ function onEvent(event) {
       if (store.info) { store.info.parts.microphone_silent = event.silent; renderParts(); }
       break;
     case "settings":
+      if (event.look) applyLook(event.look);
       applyIdentity(event.name, event.accent);
       $("p-mode").textContent = event.mode;
       if (store.info && event.silent !== undefined) {
@@ -262,9 +315,30 @@ function onEvent(event) {
 
 // --- home: transcript ----------------------------------------------------------------------
 
+// Put a text on the screen word by word. Words that are already there stay
+// where they are, and only the new ones fade in.
+function showWords(element, text) {
+  const words = String(text || "").match(/\S+\s*/g) || [];
+  const shown = [...element.querySelectorAll(".w")];
+  let same = 0;
+  while (same < shown.length && same < words.length && shown[same].textContent === words[same]) same += 1;
+  if (!shown.length) element.textContent = "";
+  for (const old of shown.slice(same)) old.remove();
+  const fresh = document.createDocumentFragment();
+  words.slice(same).forEach((word, index) => {
+    const span = document.createElement("span");
+    span.className = "w";
+    span.textContent = word;
+    span.style.animationDelay = `${Math.min(index, 14) * 45}ms`;
+    fresh.append(span);
+  });
+  element.append(fresh);
+}
+
 function beginExchange(heard) {
-  $("t-heard").textContent = heard;
+  showWords($("t-heard"), heard);
   $("t-heard").classList.remove("partial");
+  store.cardsThisExchange = 0;
   $("t-understood").hidden = true;
   $("t-reply").textContent = "";
   $("t-reply").classList.add("streaming");
@@ -276,8 +350,11 @@ function beginExchange(heard) {
 
 function appendReply(piece) {
   store.replyText += piece;
-  $("t-reply").textContent = store.replyText;
+  showWords($("t-reply"), store.replyText);
   $("t-reply").classList.add("streaming");
+  // Keep the newest words in view (on a phone the whole stage scrolls).
+  $("transcript").scrollTop = $("transcript").scrollHeight;
+  if (!$("answer-cards").childElementCount) $("flow").scrollTop = $("flow").scrollHeight;
 }
 
 function chipsHtml(actions) {
@@ -287,9 +364,19 @@ function chipsHtml(actions) {
 }
 
 function finishExchange(reply) {
-  if (reply.heard !== undefined && reply.heard !== "" ) $("t-heard").textContent = reply.heard;
-  $("t-reply").textContent = reply.text || "";
+  if (reply.heard !== undefined && reply.heard !== "" ) showWords($("t-heard"), reply.heard);
+  $("t-heard").classList.remove("partial");
+  showWords($("t-reply"), reply.text || "");
   $("t-reply").classList.remove("streaming");
+  // Cards normally arrive one by one as each action finishes. Without the live
+  // connection they come with the reply.
+  const actions = reply.actions || [];
+  if (!store.cardsThisExchange) for (const action of actions) if (action.card) addCard(action.card);
+  store.cardsThisExchange = 0;
+  if (reply.ui?.clear_cards) clearCards();
+  if (actions.some((action) => action.status === "blocked" || action.status === "denied")) showBlocked();
+  else if (actions.some((action) => action.status === "failed")) uiSound("error");
+  else if (actions.some((action) => action.status === "done")) uiSound("done");
   // When a misheard name was repaired, show what the command became.
   $("t-understood").hidden = !reply.understood;
   if (reply.understood) $("t-understood").innerHTML = `understood as: <b>${esc(reply.understood)}</b>`;
@@ -317,6 +404,36 @@ function renderBadges() {
   $("badge-muted").hidden = !store.info?.mic_muted;
   if ($("set-mic_muted")) $("set-mic_muted").checked = !!store.info?.mic_muted;
   $("mic-button").classList.toggle("muted", !!store.info?.mic_muted);
+  // The same two things in the status strip at the top of every screen.
+  const muted = !!store.info?.mic_muted;
+  $("strip-mute").classList.toggle("is-off", muted);
+  $("s-mute").textContent = muted ? "Mic muted" : "Mic on";
+  $("strip-mute").title = muted ? "The laptop microphone is muted. Click to unmute."
+    : "The laptop microphone is on. Click to mute.";
+  const silent = !!store.info?.silent_mode;
+  $("strip-silent").classList.toggle("is-off", silent);
+  $("s-silent").textContent = silent ? "Silent" : "Voice on";
+  $("strip-silent").title = silent ? "Silent mode: replies are text only. Click to let the assistant speak."
+    : "The assistant speaks its replies. Click for silent mode.";
+}
+
+$("strip-mute").addEventListener("click", async () => {
+  if (!store.me.local) { toast("The microphone of the laptop can only be muted on the laptop itself."); return; }
+  await run(() => api("/api/mic/mute", { method: "POST", body: { muted: !store.info?.mic_muted } }));
+});
+$("strip-silent").addEventListener("click", async () => {
+  const silent = !store.info?.silent_mode;
+  if (await saveSetting("silent_mode", silent)) toast(silent ? "Silent mode: I will answer in text only." : "I am speaking again.");
+});
+
+// A command was refused: the sphere flashes red and scatters.
+let blockedTimer = null;
+function showBlocked() {
+  orb.block();
+  uiSound("error");
+  document.body.classList.add("blocked");
+  clearTimeout(blockedTimer);
+  blockedTimer = setTimeout(() => document.body.classList.remove("blocked"), 1400);
 }
 
 $("badge-muted").addEventListener("click", async () => {
@@ -692,11 +809,198 @@ async function stopEverything() {
   updateOrb();
 }
 
-// Short, soft sounds of the app itself. (Filled in with the design: wake, done, error.)
-function uiSound() { /* see the sounds section */ }
+// Short, soft sounds of the app itself: rising for "I am listening", a light
+// double note for "done", falling for "that did not work". They can be
+// switched off in Settings. A browser only plays sound after a tap or a key.
+const SOUNDS = {
+  wake: [[660, 0], [880, 0.09]],
+  done: [[784, 0], [1047, 0.1]],
+  error: [[330, 0], [247, 0.13]],
+};
+function uiSound(kind) {
+  if (!store.look.sounds || !SOUNDS[kind]) return;
+  if (kind === "wake" && usesLaptopMic()) return;       // the laptop plays its own wake sound
+  if (!audioContext || audioContext.state !== "running") return;
+  for (const [frequency, delay] of SOUNDS[kind]) {
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    const at = audioContext.currentTime + delay;
+    oscillator.frequency.value = frequency;
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.05, at + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.24);
+    oscillator.connect(gain).connect(audioContext.destination);
+    oscillator.start(at);
+    oscillator.stop(at + 0.26);
+  }
+}
+
+// --- home: answer cards ---------------------------------------------------------------------------
+//
+// Something worth looking at (the weather, a timer, a list, the battery, web
+// results, a photo) slides in as a glass card beside the sphere. A card fades
+// away after a few seconds, when its cross is pressed, or when you say "clear".
+// Every text on a card is put in as text, never as HTML.
+
+const CARD_SECONDS = 16;
+const MOST_CARDS = 4;
+const svg = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
+const ICON = {
+  sun: svg('<circle cx="12" cy="12" r="4.4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.900 4.900l2.100 2.100M17 17l2.100 2.100M19.100 4.900 17 7M7 17l-2.100 2.100" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" fill="none"/>'),
+  cloud: svg('<path d="M7 18.500a4.500 4.500 0 0 1-.6-8.960A5.500 5.500 0 0 1 17 9.200a4.650 4.650 0 0 1 .5 9.300H7Z"/>'),
+  partly: svg('<circle cx="8" cy="8" r="3.200"/><path d="M8 1.800v1.700M1.800 8h1.700M3.600 3.600l1.200 1.200M12.400 3.600l-1.200 1.200" stroke="currentColor" stroke-width="1.600" stroke-linecap="round" fill="none"/><path d="M9.500 20a3.800 3.800 0 0 1-.5-7.570A4.800 4.800 0 0 1 18.200 12a4 4 0 0 1 .3 8h-9Z"/>'),
+  rain: svg('<path d="M7 14.500a4.300 4.300 0 0 1-.6-8.560A5.300 5.300 0 0 1 16.700 5.400a4.550 4.550 0 0 1 .5 9.100H7Z"/><path d="M8 17.500 7 21M12.500 17.500l-1 3.500M17 17.500 16 21" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" fill="none"/>'),
+  storm: svg('<path d="M7 13.500a4.300 4.300 0 0 1-.6-8.560A5.300 5.300 0 0 1 16.700 4.400a4.550 4.550 0 0 1 .5 9.100H7Z"/><path d="m12.500 14.500-3 4.500h3l-1.500 3.500 4.500-5.500h-3l1.500-2.500h-1.500Z"/>'),
+  snow: svg('<path d="M7 13.500a4.300 4.300 0 0 1-.6-8.560A5.300 5.300 0 0 1 16.700 4.400a4.550 4.550 0 0 1 .5 9.100H7Z"/><circle cx="8" cy="18" r="1.200"/><circle cx="12.500" cy="20" r="1.200"/><circle cx="16.500" cy="17.500" r="1.200"/>'),
+  fog: svg('<path d="M4 8h16M3 12h18M5 16h14M8 20h8" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" fill="none"/>'),
+  clock: svg('<circle cx="12" cy="12" r="8.500" fill="none" stroke="currentColor" stroke-width="1.800"/><path d="M12 7v5.200l3.300 2" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/>'),
+  bell: svg('<path d="M12 3a5.500 5.500 0 0 0-5.500 5.500c0 4.500-2 6-2 6h15s-2-1.500-2-6A5.500 5.500 0 0 0 12 3Zm-2.200 14.500a2.300 2.300 0 0 0 4.400 0h-4.400Z"/>'),
+  check: svg('<path d="M9.500 16.200 5.300 12l-1.400 1.400 5.600 5.600 10.600-10.600-1.400-1.400-9.200 9.200Z"/>'),
+  battery: svg('<rect x="2.500" y="7.500" width="17" height="9" rx="2.200" fill="none" stroke="currentColor" stroke-width="1.700"/><rect x="20.400" y="10.400" width="1.800" height="3.200" rx=".6"/><rect x="4.500" y="9.500" width="9" height="5" rx="1"/>'),
+  web: svg('<circle cx="12" cy="12" r="8.500" fill="none" stroke="currentColor" stroke-width="1.700"/><path d="M3.500 12h17M12 3.500c2.600 2.400 2.600 14.600 0 17M12 3.500c-2.600 2.400-2.600 14.600 0 17" fill="none" stroke="currentColor" stroke-width="1.500"/>'),
+  photo: svg('<path d="M9 4 7.500 6H4.800A1.800 1.800 0 0 0 3 7.800v10.400A1.800 1.800 0 0 0 4.800 20h14.400a1.800 1.800 0 0 0 1.800-1.800V7.800A1.800 1.800 0 0 0 19.200 6h-2.700L15 4H9Zm3 4.600a4.200 4.200 0 1 1 0 8.400 4.200 4.200 0 0 1 0-8.400Z"/>'),
+  app: svg('<rect x="3.500" y="4.500" width="17" height="15" rx="2.500" fill="none" stroke="currentColor" stroke-width="1.700"/><path d="M3.500 9h17" stroke="currentColor" stroke-width="1.700"/>'),
+  file: svg('<path d="M4 6.500A1.500 1.500 0 0 1 5.500 5h4l2 2.200h7A1.500 1.500 0 0 1 20 8.700v8.800a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 17.500v-11Z"/>'),
+  sound: svg('<path d="M4 9v6h4l5 4V5L8 9H4Zm11.500 3a4 4 0 0 0-2-3.500v7a4 4 0 0 0 2-3.500Zm-2-7.700v2.100a6 6 0 0 1 0 11.200v2.100a8 8 0 0 0 0-15.400Z"/>'),
+  shield: svg('<path d="M12 2 4 5v6c0 5 3.400 9.300 8 11 4.600-1.700 8-6 8-11V5l-8-3Z"/>'),
+  chat: svg('<path d="M4 5.500A1.500 1.500 0 0 1 5.500 4h13A1.500 1.500 0 0 1 20 5.500v9a1.500 1.500 0 0 1-1.500 1.500H10l-4.500 4v-4h0A1.500 1.500 0 0 1 4 14.500v-9Z"/>'),
+  memory: svg('<path d="M12 3a6 6 0 0 0-3.500 10.900V16h7v-2.100A6 6 0 0 0 12 3Zm-2.500 15h5v1.300a1.700 1.700 0 0 1-1.700 1.700h-1.600a1.700 1.700 0 0 1-1.700-1.700V18Z"/>'),
+  layers: svg('<path d="m12 3 9 5-9 5-9-5 9-5Zm-6.700 8.700L12 15.400l6.700-3.700L21 13l-9 5-9-5 2.300-1.300Z"/>'),
+  play: svg('<path d="M8 5.500v13l11-6.500-11-6.500Z"/>'),
+};
+
+function weatherIcon(sky) {
+  const words = String(sky || "").toLowerCase();
+  if (words.includes("thunder")) return ICON.storm;
+  if (words.includes("snow")) return ICON.snow;
+  if (/rain|drizzle|shower/.test(words)) return ICON.rain;
+  if (words.includes("fog")) return ICON.fog;
+  if (words.includes("partly") || words.includes("mostly clear")) return ICON.partly;
+  if (words.includes("cloud")) return ICON.cloud;
+  return ICON.sun;
+}
+
+const shown = (value, unit = "") => (value === null || value === undefined ? "--" : `${value}${unit}`);
+
+function cardParts(card) {
+  switch (card.kind) {
+    case "weather": return {
+      title: card.place || "Weather", icon: ICON.cloud,
+      body: `<div class="weather-now">${weatherIcon(card.sky)}<div>
+          <div class="weather-temp">${esc(shown(card.temp))}<sup>°C</sup></div>
+          <div class="weather-sky">${esc(card.sky)}</div></div></div>
+        <div class="weather-facts"><span>Feels ${esc(shown(card.feels, "°"))}</span><span>Humidity ${esc(shown(card.humidity, "%"))}</span><span>Wind ${esc(shown(card.wind))} km/h</span></div>
+        <div class="weather-days">${(card.days || []).map((day) => `<div><small>${esc(day.day)} · ${esc(day.sky)}</small>${esc(shown(day.max, "°"))} / ${esc(shown(day.min, "°"))} · rain ${esc(shown(day.rain, "%"))}</div>`).join("")}</div>`,
+    };
+    case "timer": return {
+      title: "Timer", icon: ICON.clock, seconds: 0,
+      body: `<div class="timer"><svg viewBox="0 0 80 80" aria-hidden="true"><circle class="track" cx="40" cy="40" r="34"/><circle class="left" cx="40" cy="40" r="34" stroke-dasharray="213.630" stroke-dashoffset="0"/></svg>
+        <div><div class="timer-time">--:--</div><small>${esc(card.label)}</small></div></div>`,
+    };
+    case "list": return {
+      title: card.title || "List", icon: card.icon === "check" ? ICON.check : ICON.bell,
+      body: (card.items || []).length
+        ? `<ul>${card.items.map((item) => `<li><span>${esc(item.text)}</span>${item.note ? `<small>${esc(item.note)}</small>` : ""}</li>`).join("")}</ul>${card.more ? `<div class="more">and ${esc(card.more)} more</div>` : ""}`
+        : '<div class="more">Nothing here.</div>',
+    };
+    case "battery": {
+      const left = card.minutes_left > 0 ? `about ${Math.floor(card.minutes_left / 60)} h ${Math.floor(card.minutes_left % 60)} min left` : "on battery";
+      return {
+        title: "Battery", icon: ICON.battery,
+        body: `<div class="gauge ${card.percent < 20 && !card.charging ? "low" : ""}"><div class="gauge-body"><div class="gauge-fill" style="width: ${Math.max(3, Math.min(100, Number(card.percent) || 0))}%"></div></div>
+          <div><div class="gauge-number">${esc(card.percent)}%</div><small>${card.charging ? "charging" : esc(left)}</small></div></div>`,
+      };
+    }
+    case "web": return {
+      title: card.title || "Web results", icon: ICON.web, seconds: 24,
+      body: (card.results || []).filter((result) => /^https?:\/\//i.test(result.link)).map((result) => (
+        `<a class="web-result" href="${esc(result.link)}" target="_blank" rel="noopener noreferrer"><b>${esc(result.title)}</b><small>${esc(result.source)}</small></a>`)).join(""),
+    };
+    case "photo": return {
+      title: card.title || "Camera", icon: ICON.photo, seconds: 24,
+      body: `<div class="photo"><img src="${esc(card.image)}" alt="The photo that was asked about"><p lang="${esc(card.lang || "en")}">${esc(card.text)}</p></div>`,
+    };
+    default: return null;
+  }
+}
+
+function addCard(card) {
+  const parts = cardParts(card);
+  if (!parts || !parts.body) return null;
+  const box = document.createElement("article");
+  box.className = "acard";
+  box.dataset.kind = card.kind;
+  box.innerHTML = `<header class="acard-head">${parts.icon}<span>${esc(parts.title)}</span>`
+    + '<button type="button" class="acard-close" aria-label="Close this card">×</button></header>' + parts.body;
+  box.querySelector(".acard-close").addEventListener("click", () => removeCard(box));
+  const seconds = parts.seconds ?? CARD_SECONDS;
+  if (seconds) {
+    // The line at the bottom runs out, and then the card leaves. Pointing at
+    // the card holds the line (see design.css).
+    const life = document.createElement("i");
+    life.className = "life";
+    life.style.animationDuration = `${seconds}s`;
+    life.addEventListener("animationend", () => removeCard(box));
+    box.append(life);
+    if (isCalm()) box.leaveTimer = setTimeout(() => removeCard(box), seconds * 1000);
+  }
+  if (card.kind === "timer") runTimerCard(box, card);
+  if (card.kind === "photo") box.release = () => URL.revokeObjectURL(card.image);
+  const stack = $("answer-cards");
+  stack.prepend(box);
+  stack.scrollTo({ left: 0, top: 0 });
+  $("stage").classList.add("has-cards");
+  // On a phone the cards are under the words: bring the new one into view.
+  const flow = $("flow");
+  if (getComputedStyle(flow).display !== "contents") {
+    setTimeout(() => flow.scrollTo({ top: stack.offsetTop - flow.offsetTop - 6, behavior: isCalm() ? "auto" : "smooth" }), 80);
+  }
+  for (const extra of [...stack.querySelectorAll(".acard:not(.leaving)")].slice(MOST_CARDS)) removeCard(extra);
+  return box;
+}
+
+// A timer card: the ring shrinks until the time is up.
+function runTimerCard(box, card) {
+  const ring = box.querySelector(".left");
+  const text = box.querySelector(".timer-time");
+  const tick = () => {
+    const left = card.ends - (Date.now() / 1000 + store.clockOffset);
+    if (left <= 0) {
+      clearInterval(box.ticker);
+      ring.style.strokeDashoffset = "213.63";
+      text.textContent = "Done";
+      box.classList.add("done");
+      box.leaveTimer = setTimeout(() => removeCard(box), 8000);
+      return;
+    }
+    const whole = Math.ceil(left);
+    text.textContent = `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
+    ring.style.strokeDashoffset = String(213.63 * (1 - Math.min(1, left / card.seconds)));
+  };
+  tick();
+  box.ticker = setInterval(tick, 250);
+}
+
+function removeCard(box) {
+  if (!box || box.classList.contains("leaving")) return;
+  box.classList.add("leaving");
+  clearInterval(box.ticker);
+  clearTimeout(box.leaveTimer);
+  const gone = () => {
+    box.release?.();
+    box.remove();
+    if (!$("answer-cards").childElementCount) $("stage").classList.remove("has-cards");
+  };
+  box.addEventListener("animationend", gone, { once: true });
+  setTimeout(gone, 600);
+}
+
+function clearCards() {
+  document.querySelectorAll("#answer-cards .acard").forEach(removeCard);
+}
 
 async function sendCommand(text) {
-  if (!store.me.local) getAudioContext();   // lets the phone play the spoken reply
+  getAudioContext();   // lets a phone play the spoken reply, and this page its soft sounds
   const reply = await run(() => api("/api/command", { method: "POST", body: { text } }));
   // If the live connection is down, show the answer from the request itself.
   if (reply && socket?.readyState !== 1) finishExchange({ ...reply, heard: text });
@@ -748,6 +1052,15 @@ async function refreshSystem() {
   if (system.battery) setMeter("p-battery", system.battery.percent,
     `${system.battery.percent}%${system.battery.charging ? " charging" : ""}`);
   else setMeter("p-battery", 0, "none");
+  // The battery in the status strip (the laptop's, also when seen on a phone).
+  $("strip-battery").hidden = !system.battery;
+  if (system.battery) {
+    $("s-battery").textContent = `${system.battery.percent}%${system.battery.charging ? " +" : ""}`;
+    $("s-battery-fill").setAttribute("width", String(Math.max(1, 13.2 * system.battery.percent / 100)));
+    $("strip-battery").classList.toggle("low", system.battery.percent < 20 && !system.battery.charging);
+    $("strip-battery").title = `Laptop battery: ${system.battery.percent}%${system.battery.charging ? ", charging" : ""}`;
+  }
+  if (system.time) store.clockOffset = system.time - Date.now() / 1000;
   setMeter("p-cpu", system.cpu);
   setMeter("p-mem", system.memory);
   $("p-net").textContent = system.online ? "Online" : "Offline";
@@ -838,14 +1151,37 @@ function renderActivity() {
   const filter = store.activityFilter;
   const shown = exchanges.reverse().filter((item) => (
     filter === "all" || item.actions.some((a) => a.status === filter)));
-  $("timeline").innerHTML = shown.length ? shown.map((item) => `
-    <li>
-      <div class="when">${esc(timeText(item.ts))} · ${esc(item.device)}${item.provider ? ` · ${esc(item.provider)}` : ""}</div>
-      <div class="said">${esc(item.said)}</div>
-      <div class="answer">${esc(item.reply)}</div>
-      ${detailLine(item)}
-      <div class="chips">${chipsHtml(item.actions.map((a) => ({ action: a.action, status: a.status, message: a.detail })))}</div>
-    </li>`).join("") : '<li class="empty">Nothing here yet. Ask the assistant something.</li>';
+  $("timeline").innerHTML = shown.length ? shown.map((item, index) => {
+    const statuses = item.actions.map((a) => a.status);
+    const mark = statuses.some((status) => status === "blocked" || status === "denied") ? "blocked"
+      : statuses.includes("failed") ? "failed" : "";
+    return `
+    <li class="${mark}" style="animation-delay: ${Math.min(index, 10) * 35}ms">
+      <span class="node" title="${esc(item.actions[0]?.action.replaceAll("_", " ") || "conversation")}">${actionIcon(item.actions, mark)}</span>
+      <div class="entry">
+        <div class="when">${esc(timeText(item.ts))} · ${esc(item.device)}${item.provider ? ` · ${esc(item.provider)}` : ""}</div>
+        <div class="said">${esc(item.said)}</div>
+        <div class="answer">${esc(item.reply)}</div>
+        ${detailLine(item)}
+        <div class="chips">${chipsHtml(item.actions.map((a) => ({ action: a.action, status: a.status, message: a.detail })))}</div>
+      </div>
+    </li>`;
+  }).join("") : '<li class="empty">Nothing here yet. Ask the assistant something.</li>';
+}
+
+// The icon on the timeline: what kind of thing was done for a command.
+const ACTION_ICONS = [
+  [/weather/, "partly"], [/timer|alarm|remind|scheduled|time/, "clock"], [/todo/, "check"],
+  [/camera|screen|screenshot/, "photo"], [/web|site|search|news/, "web"], [/youtube|music|play/, "play"],
+  [/volume|mute|silent|brightness/, "sound"], [/battery/, "battery"], [/file|folder|trash|clipboard|save/, "file"],
+  [/remember|forget|fact|memory/, "memory"], [/routine|briefing/, "layers"], [/lock|voice_check|pin|private|mode/, "shield"],
+  [/app|window|open|close|quit/, "app"],
+];
+function actionIcon(actions, mark) {
+  if (mark === "blocked") return ICON.shield;
+  const name = actions.find((a) => a.action !== "voice_check")?.action || "";
+  for (const [pattern, icon] of ACTION_ICONS) if (name && pattern.test(name)) return ICON[icon];
+  return ICON.chat;
 }
 
 // One small line under each exchange: who heard it, and how long each step took.
@@ -910,6 +1246,7 @@ function stopCamera() {
 function resetCameraShot() {
   $("camera-still").hidden = true;
   $("camera-answer").hidden = true;
+  $("camera-scan").hidden = true;
   $("camera-again").hidden = true;
   $("camera-capture").disabled = false;
 }
@@ -951,17 +1288,22 @@ async function askAboutPhoto(blob) {
   still.hidden = false;
   $("camera-empty").hidden = true;
   const answer = $("camera-answer");
-  answer.textContent = "Looking";
-  answer.hidden = false;
+  answer.hidden = true;
+  $("camera-scan").hidden = false;                 // the scanning line, while it looks
   $("camera-capture").disabled = true;
-  if (!store.me.local) getAudioContext();
+  getAudioContext();
   const form = new FormData();
   form.append("image", blob, "photo.jpg");
   form.append("question", $("camera-question").value.trim());
   form.append("mode", store.cameraMode);
   const result = await run(() => api("/api/vision", { method: "POST", body: form }));
+  $("camera-scan").hidden = true;
   answer.textContent = result ? result.text : "I could not look at that photo.";
   answer.lang = result?.lang || "en";
+  answer.hidden = false;                           // the answer, drawn over the picture
+  uiSound(result ? "done" : "error");
+  // The same answer as a card on the Home screen, with the photo.
+  if (result) addCard({ kind: "photo", image: URL.createObjectURL(blob), text: result.text, lang: result.lang });
   $("camera-again").hidden = false;
   $("camera-capture").disabled = false;
 }
@@ -1283,7 +1625,7 @@ $("pin-form").addEventListener("submit", async (event) => {
 const SWITCHES = ["wake_enabled", "phone_access", "voice_lock", "face_unlock", "private_mode",
   "silent_mode", "barge_in", "echo_cancellation", "noise_suppression", "auto_gain", "cloud_stt",
   "think_ahead", "live_transcript", "intruder_alert", "share_active_app", "mic_muted", "mute_hotkey",
-  "sound_wake", "sound_idle"];
+  "sound_wake", "sound_idle", "light_theme", "reduce_motion", "ui_sounds"];
 
 const MODE_HINTS = {
   auto: "Claude answers first. If it fails, Gemini, then Groq, then the offline model take over.",
@@ -1300,6 +1642,10 @@ async function saveSetting(key, value) {
   if (key === "accent" || key === "assistant_name") {
     applyIdentity(result.settings.assistant_name, result.settings.accent);
     if (store.info) store.info.name = result.settings.assistant_name;
+  }
+  if (["light_theme", "reduce_motion", "ui_sounds"].includes(key)) {
+    applyLook({ light: result.settings.light_theme, calm: result.settings.reduce_motion,
+      sounds: result.settings.ui_sounds });
   }
   return result;
 }
@@ -1331,6 +1677,12 @@ async function loadSettings() {
     markSegments(settings);
     $("mode-hint").textContent = MODE_HINTS[settings.ai_mode];
     $("set-wake_sounds_like").value = settings.wake_sounds_like || "";
+    // How the sphere is doing on this device.
+    const sphere = orb.stats();
+    $("sphere-line").textContent = !sphere.webgl
+      ? "This browser cannot draw the particle sphere, so the flat orb is shown."
+      : `The sphere is drawing ${sphere.points} points at ${sphere.fps} frames a second.`
+        + (sphere.points < sphere.startedWith ? " It uses fewer points than at the start, to stay smooth on this device." : "");
     loadWake();
 
     $("provider-list").innerHTML = info.providers.map((provider) => {

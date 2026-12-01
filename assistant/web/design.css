@@ -1,0 +1,522 @@
+/* The look of the app: a dark field with slowly moving light, frosted glass
+   panels with thin glowing borders, and one accent colour.
+
+   app.css holds the layout of every screen. This file sits on top of it and
+   holds the colours, the glass, the motion and the new pieces: the status
+   strip, the particle sphere, the answer cards, the timeline and the camera
+   scan. Three accent colours (cyan, amber, violet) and a light theme are
+   chosen in Settings. */
+
+/* --- colours ------------------------------------------------------------------ */
+
+:root {
+  --accent: #4fe3ff;
+  --accent-rgb: 79, 227, 255;
+  --sphere-rgb: 79, 227, 255;
+  --danger: #ff5c66;
+  --danger-rgb: 255, 92, 102;
+  --warn: #f0b35a;
+  --bg: #05080d;
+  --bg-raised: #0b121a;
+  --text: #e4edf5;
+  --muted: #8598ac;
+  --glass: rgba(13, 21, 31, 0.56);
+  --glass-strong: rgba(10, 17, 26, 0.8);
+  --glass-edge: rgba(255, 255, 255, 0.07);
+  --line: rgba(var(--accent-rgb), 0.2);
+  --line-strong: rgba(var(--accent-rgb), 0.46);
+  --glow: 0 0 22px rgba(var(--accent-rgb), 0.22);
+  --shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+  --blur: blur(18px) saturate(150%);
+  --strip-height: 46px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+html[data-accent="amber"] { --accent: #ffb84d; --accent-rgb: 255, 184, 77; --sphere-rgb: 255, 184, 77; }
+html[data-accent="violet"] { --accent: #b592ff; --accent-rgb: 181, 146, 255; --sphere-rgb: 181, 146, 255; }
+
+/* The light theme: the same accent, a little darker so that it can be read on white. */
+html[data-theme="light"] {
+  --bg: #edf1f6;
+  --bg-raised: #ffffff;
+  --text: #15202b;
+  --muted: #5b6b7c;
+  --glass: rgba(255, 255, 255, 0.62);
+  --glass-strong: rgba(255, 255, 255, 0.88);
+  --glass-edge: rgba(255, 255, 255, 0.9);
+  --danger: #cf2f3d;
+  --danger-rgb: 207, 47, 61;
+  --warn: #a8690a;
+  --shadow: 0 14px 34px rgba(40, 60, 90, 0.16);
+  --glow: 0 0 18px rgba(var(--accent-rgb), 0.2);
+  --accent: #087f9e;
+  --accent-rgb: 8, 127, 158;
+  --sphere-rgb: 8, 127, 158;
+}
+html[data-theme="light"][data-accent="amber"] { --accent: #a86200; --accent-rgb: 168, 98, 0; --sphere-rgb: 190, 112, 0; }
+html[data-theme="light"][data-accent="violet"] { --accent: #6240d0; --accent-rgb: 98, 64, 208; --sphere-rgb: 98, 64, 208; }
+
+html, body { background: var(--bg); color: var(--text); }
+.grid-bg { display: none; }
+
+/* --- the background ------------------------------------------------------------- */
+
+.backdrop { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.backdrop i {
+  position: absolute;
+  width: 78vmax; height: 78vmax;
+  border-radius: 50%;
+  opacity: 0.5;
+  will-change: transform;
+}
+.backdrop i:nth-child(1) {
+  left: -26vmax; top: -34vmax;
+  background: radial-gradient(circle, rgba(var(--accent-rgb), 0.2), transparent 62%);
+  animation: float-a 46s ease-in-out infinite alternate;
+}
+.backdrop i:nth-child(2) {
+  right: -30vmax; bottom: -38vmax;
+  background: radial-gradient(circle, rgba(var(--accent-rgb), 0.14), transparent 60%);
+  animation: float-b 58s ease-in-out infinite alternate;
+}
+.backdrop i:nth-child(3) {
+  left: 30vmax; top: 22vmax; width: 52vmax; height: 52vmax;
+  background: radial-gradient(circle, rgba(120, 140, 255, 0.07), transparent 62%);
+  animation: float-c 70s ease-in-out infinite alternate;
+}
+@keyframes float-a { to { transform: translate3d(16vmax, 12vmax, 0) scale(1.15); } }
+@keyframes float-b { to { transform: translate3d(-14vmax, -10vmax, 0) scale(1.1); } }
+@keyframes float-c { to { transform: translate3d(-18vmax, 8vmax, 0) scale(0.9); } }
+html[data-theme="light"] .backdrop i { opacity: 0.75; }
+
+#app, .nav, .strip, .panel { z-index: 2; }
+#app { position: relative; z-index: 1; }
+
+/* --- glass ----------------------------------------------------------------------- */
+
+.strip, .nav, .panel, .command-bar, .acard, .card, .confirm, .notice, .dialog, .toast, .talk-button {
+  background: var(--glass);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow);
+}
+.strip, .nav, .panel, .command-bar, .acard, .talk-button, .dialog, .toast {
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+}
+.card { background: var(--glass-strong); border-radius: 16px; }
+.card:hover { border-color: var(--line-strong); box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow), var(--glow); }
+.card, .acard, .panel, .command-bar, .nav { transition: border-color 0.25s, box-shadow 0.25s; }
+.panel { border-radius: 14px; }
+.panel::before, .panel::after { display: none; }
+.panel-tl { top: calc(var(--strip-height) + 30px); left: 22px; }
+.panel-bl { bottom: 22px; left: 22px; }
+.command-bar { background: var(--glass-strong); }
+.command-bar:focus-within { box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow), var(--glow); }
+.nav { background: var(--glass-strong); border-radius: 20px; }
+.confirm, .notice { border-radius: 14px; }
+.dialog { background: var(--glass-strong); color: var(--text); border-radius: 18px; }
+.toast { background: var(--glass-strong); color: var(--text); }
+.gate { background: var(--bg); }
+.camera-frame { border-radius: 16px; box-shadow: var(--shadow), var(--glow); }
+input[type="text"], input[type="password"], select { background: var(--bg-raised); color: var(--text); }
+.btn.primary { color: #04080c; }
+html[data-theme="light"] .btn.primary { color: #ffffff; }
+html[data-theme="light"] .icon-btn.mic.live svg { fill: #ffffff; }
+html[data-theme="light"] .camera-frame { background: #dfe6ee; }
+
+/* --- the status strip -------------------------------------------------------------- */
+
+.strip {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  max-width: calc(100vw - 20px);
+  height: var(--strip-height);
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.strip::-webkit-scrollbar { display: none; }
+.strip-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 13px;
+  color: var(--text);
+  border: 0;
+  background: transparent;
+  font: inherit;
+}
+.strip-item + .strip-item { border-left: 1px solid var(--line); }
+.strip-item svg { width: 17px; height: 17px; fill: var(--accent); color: var(--accent); flex: none; }
+.strip-item small { color: var(--muted); font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.04em; }
+.strip-item b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.strip-time b { font-size: 0.95rem; letter-spacing: 0.04em; }
+.strip-btn { cursor: pointer; border-radius: 999px; transition: background 0.2s; }
+.strip-btn:hover { background: rgba(var(--accent-rgb), 0.1); }
+.strip-btn .slash { display: none; }
+.strip-btn.is-off { color: var(--warn); }
+.strip-btn.is-off svg { fill: var(--warn); }
+.strip-btn.is-off .slash { display: block; }
+#strip-battery.low svg, #strip-battery.low b { color: var(--danger); fill: var(--danger); }
+@media (max-width: 760px) {
+  .strip { font-size: 0.74rem; --strip-height: 42px; }
+  .strip-item { padding: 0 9px; gap: 5px; }
+  #p-date, #s-mute, #s-silent, #p-net { display: none; }
+  .strip-ai span { max-width: 92px; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* --- screens and the way they change ------------------------------------------------- */
+
+.screen { padding-top: calc(var(--strip-height) + max(26px, env(safe-area-inset-top) + 16px)); }
+.screen.active { animation: screen-in 0.42s var(--ease) both; }
+@keyframes screen-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); filter: blur(6px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.3s; }
+.screen-head h1 { font-size: 1.7rem; letter-spacing: 0.01em; }
+h2 { color: var(--accent); }
+
+/* --- home: the sphere ------------------------------------------------------------------ */
+
+/* The Home screen only fades in. A slide would move its answer cards with it:
+   they are fixed to the edge of the window, and a moving parent takes that away. */
+#screen-home.active { padding-top: calc(var(--strip-height) + max(14px, env(safe-area-inset-top) + 8px)); animation-name: screen-fade; }
+@keyframes screen-fade { from { opacity: 0; } }
+.orb-wrap { width: min(40vh, 80vw, 400px); margin-top: 1vh; flex: 0 1 auto; }
+#orb { width: 100%; height: 100%; display: block; }
+/* The sphere is drawn on a field larger than its box, so that the rings and
+   the scattering points have room and are not cut off at the edge. */
+#sphere { position: absolute; left: -22%; top: -22%; width: 144%; height: 144%; display: block; pointer-events: none; }
+.orb-wrap::before {                   /* a soft light behind the sphere */
+  content: "";
+  position: absolute;
+  inset: 4%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(var(--accent-rgb), 0.16), rgba(var(--accent-rgb), 0.04) 55%, transparent 70%);
+  transition: opacity 0.5s, transform 0.5s var(--ease);
+}
+body[data-state="listening"] .orb-wrap::before { transform: scale(0.82); opacity: 1; }
+body[data-state="speaking"] .orb-wrap::before { transform: scale(1.12); }
+body.blocked .orb-wrap::before { background: radial-gradient(circle, rgba(var(--danger-rgb), 0.3), transparent 68%); }
+.orb-button { inset: 12%; z-index: 1; }
+.orb-button:focus-visible { outline-offset: 6px; }
+
+/* The assistant's name, shown while the points fly in. */
+.intro {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  opacity: 0;
+}
+.intro span {
+  font-size: clamp(1.5rem, 5.4vw, 2.5rem);
+  font-weight: 300;
+  letter-spacing: 0.5em;
+  margin-right: -0.5em;
+  text-transform: uppercase;
+  color: var(--text);
+  text-shadow: 0 0 26px rgba(var(--accent-rgb), 0.75);
+}
+.intro.show { animation: intro-name 2.5s var(--ease) both; }
+@keyframes intro-name {
+  0% { opacity: 0; letter-spacing: 1.1em; filter: blur(10px); }
+  35% { opacity: 1; filter: none; }
+  70% { opacity: 1; }
+  100% { opacity: 0; letter-spacing: 0.42em; filter: blur(4px); }
+}
+
+.state-line { font-size: 0.8rem; letter-spacing: 0.3em; transition: color 0.3s; }
+body[data-state="thinking"] .state-line { animation: breathe 1.6s ease-in-out infinite; }
+body.blocked .state-line { color: var(--danger); text-shadow: 0 0 18px rgba(var(--danger-rgb), 0.5); }
+@keyframes breathe { 50% { opacity: 0.45; } }
+
+/* --- home: the words --------------------------------------------------------------------- */
+
+/* The order on the Home screen, top to bottom: sphere, state, badges, the
+   words, the cards (on a narrow screen), the big talk button, the command bar.
+   The talk button is low on purpose: on a phone that is where the thumb is. */
+.stage, .flow { display: contents; }   /* on a wide screen their parts are laid out by the Home screen itself */
+.orb-wrap { order: 1; }
+.state-line { order: 2; }
+.badges { order: 3; }
+.transcript { order: 4; margin-top: 10px; min-height: 4.6em; }
+.answer-cards { order: 5; }
+.talk-button { order: 6; margin: 4px auto 12px; flex: none; }
+.command-bar { order: 7; flex: none; }
+
+/* Below the width where the cards fit beside the sphere: the sphere stays at
+   the top, the words and the cards scroll under it, and the talk button and
+   the command bar stay at the bottom. When a card is there, the sphere
+   becomes smaller to make room for it. */
+@media (max-width: 1279px) {
+  .orb-wrap { flex: none; transition: width 0.5s var(--ease); }
+  .stage.has-cards .orb-wrap { width: min(20vh, 44vw, 210px); }
+  .flow {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    order: 4;
+    overflow: hidden auto;
+    scrollbar-width: none;
+    /* the words fade out at the edges instead of being cut */
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+    mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+    padding: 8px 0;
+  }
+  .flow::-webkit-scrollbar { display: none; }
+  .flow .transcript { flex: none; overflow: visible; min-height: 3em; margin: 4px 0 10px; }
+  .flow .answer-cards { flex: none; }
+  .acard:only-child { margin: 0 auto; }
+}
+
+/* --- home: the big button that starts and ends a conversation ---------------------------- */
+
+.talk-button {
+  width: min(100%, 400px);
+  min-height: 72px;
+  margin-top: 14px;
+  padding: 12px 22px;
+  border-radius: 36px;
+  border-color: var(--line-strong);
+  color: var(--text);
+  transition: border-color 0.3s, box-shadow 0.3s, transform 0.15s;
+}
+.talk-button:active { transform: scale(0.98); }
+.talk-button .talk-dot { width: 20px; height: 20px; box-shadow: 0 0 0 6px rgba(var(--accent-rgb), 0.16); transition: all 0.3s; }
+.talk-button.on { border-color: rgba(var(--danger-rgb), 0.7); }
+.talk-button.on .talk-dot { background: var(--danger); border-radius: 5px; box-shadow: 0 0 0 6px rgba(var(--danger-rgb), 0.16); }
+.talk-button.on[data-state="listening"] { box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow), 0 0 0 0 rgba(var(--accent-rgb), 0.5); animation: listening-ring 1.6s ease-out infinite; }
+@keyframes listening-ring {
+  to { box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow), 0 0 0 16px rgba(var(--accent-rgb), 0); }
+}
+.talk-words small { color: var(--muted); opacity: 1; }
+
+/* --- answer cards --------------------------------------------------------------------------- */
+
+.answer-cards {
+  display: flex;
+  gap: 12px;
+  width: 100%;
+  max-width: 640px;
+  flex: none;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  padding: 2px 2px 10px;
+}
+.answer-cards:empty { display: none; }
+.answer-cards::-webkit-scrollbar { display: none; }
+
+.acard {
+  position: relative;
+  flex: none;
+  width: min(84vw, 310px);
+  padding: 14px 16px 16px;
+  border-radius: 18px;
+  border-color: var(--line-strong);
+  scroll-snap-align: center;
+  overflow: hidden;
+  text-align: left;
+  animation: card-in 0.5s var(--ease) both;
+}
+.acard::before {                      /* a thin line of light along the top edge */
+  content: "";
+  position: absolute;
+  left: 14%; right: 14%; top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(var(--accent-rgb), 0.9), transparent);
+}
+.acard.leaving { animation: card-out 0.45s ease both; }
+@keyframes card-in { from { opacity: 0; transform: translateY(18px) scale(0.96); filter: blur(6px); } }
+@keyframes card-out { to { opacity: 0; transform: translateY(-8px) scale(0.97); filter: blur(4px); } }
+
+/* The time a card has left, as a line that runs out. */
+.acard .life { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: rgba(var(--accent-rgb), 0.55); transform-origin: left; animation: life linear both; }
+.acard:hover .life, .acard:focus-within .life { animation-play-state: paused; }
+@keyframes life { to { transform: scaleX(0); } }
+
+.acard-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--accent); font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.14em; text-transform: uppercase; }
+.acard-head svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
+.acard-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acard-close { width: 26px; height: 26px; margin: -6px -8px -6px 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 1.1rem; line-height: 1; cursor: pointer; }
+.acard-close:hover { color: var(--text); background: rgba(var(--accent-rgb), 0.12); }
+
+/* weather */
+.weather-now { display: flex; align-items: center; gap: 14px; }
+.weather-now svg { width: 62px; height: 62px; flex: none; color: var(--accent); fill: currentColor; filter: drop-shadow(0 0 10px rgba(var(--accent-rgb), 0.45)); }
+.weather-temp { font-size: 2.7rem; font-weight: 300; line-height: 1; letter-spacing: -0.02em; }
+.weather-temp sup { font-size: 1.1rem; color: var(--muted); margin-left: 2px; }
+.weather-sky { color: var(--muted); font-size: 0.9rem; margin-top: 4px; text-transform: capitalize; }
+.weather-days { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.weather-days div { padding: 8px 10px; border-radius: 10px; background: rgba(var(--accent-rgb), 0.07); font-size: 0.82rem; }
+.weather-days small { display: block; color: var(--muted); text-transform: capitalize; }
+.weather-facts { display: flex; gap: 14px; margin-top: 10px; color: var(--muted); font-size: 0.8rem; }
+
+/* timer: a ring that shrinks */
+.timer { display: flex; align-items: center; gap: 16px; }
+.timer svg { width: 92px; height: 92px; flex: none; transform: rotate(-90deg); }
+.timer circle { fill: none; stroke-width: 5; }
+.timer .track { stroke: rgba(var(--accent-rgb), 0.14); }
+.timer .left { stroke: var(--accent); stroke-linecap: round; filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.7)); transition: stroke-dashoffset 0.5s linear; }
+.timer-time { font-size: 2rem; font-weight: 300; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+.timer small { display: block; color: var(--muted); }
+.acard.done .timer-time { color: var(--accent); }
+
+/* lists (reminders, to-do) */
+.acard ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.acard li { display: flex; gap: 10px; align-items: baseline; font-size: 0.94rem; }
+.acard li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); flex: none; transform: translateY(-2px); }
+.acard li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.acard li small { color: var(--muted); font-size: 0.78rem; white-space: nowrap; }
+.acard .more { color: var(--muted); font-size: 0.8rem; margin-top: 8px; }
+
+/* battery */
+.gauge { display: flex; align-items: center; gap: 16px; }
+.gauge-body { position: relative; width: 112px; height: 50px; border: 2px solid var(--line-strong); border-radius: 12px; padding: 4px; flex: none; }
+.gauge-body::after { content: ""; position: absolute; right: -8px; top: 14px; width: 5px; height: 18px; border-radius: 0 3px 3px 0; background: var(--line-strong); }
+.gauge-fill { height: 100%; border-radius: 7px; background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.55), var(--accent)); box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.5); animation: gauge-in 0.9s var(--ease) both; transform-origin: left; }
+.gauge.low .gauge-fill { background: var(--danger); box-shadow: 0 0 14px rgba(var(--danger-rgb), 0.5); }
+@keyframes gauge-in { from { transform: scaleX(0); } }
+.gauge-number { font-size: 2.2rem; font-weight: 300; line-height: 1; }
+.gauge small { display: block; color: var(--muted); margin-top: 4px; }
+
+/* web results */
+.web-result { display: block; padding: 8px 0; border-top: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.web-result:first-of-type { border-top: 0; padding-top: 0; }
+.web-result b { display: block; font-weight: 500; font-size: 0.94rem; line-height: 1.3; }
+.web-result small { color: var(--accent); font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.04em; }
+.web-result:hover b { color: var(--accent); }
+
+/* a photo and what was said about it */
+.photo img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; display: block; }
+.photo p { margin-top: 10px; font-size: 0.92rem; max-height: 6.2em; overflow: auto; }
+
+/* On a wide screen the cards stand beside the sphere, on the right. */
+@media (min-width: 1280px) {
+  /* Words that have scrolled up fade out under the state line instead of being cut. */
+  .transcript {
+    padding-top: 14px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px);
+    mask-image: linear-gradient(to bottom, transparent, #000 16px);
+  }
+  .answer-cards {
+    position: fixed;
+    z-index: 2;
+    top: calc(var(--strip-height) + 30px);
+    right: 22px;
+    bottom: calc(var(--nav-height) + 30px);
+    width: 330px;
+    max-width: none;
+    flex-direction: column;
+    overflow: visible auto;
+    padding: 2px 4px;
+  }
+  .acard { width: 100%; }
+  @keyframes card-in { from { opacity: 0; transform: translateX(46px) scale(0.97); filter: blur(6px); } }
+  @keyframes card-out { to { opacity: 0; transform: translateX(34px); filter: blur(4px); } }
+}
+
+/* --- activity: a timeline with an icon for every command ---------------------------------- */
+
+.timeline { border-left: 0; padding-left: 0; position: relative; }
+.timeline::before { content: ""; position: absolute; left: 19px; top: 6px; bottom: 6px; width: 1px; background: linear-gradient(var(--line-strong), var(--line) 60%, transparent); }
+.timeline li { padding: 0 0 18px 56px; animation: word-in 0.4s var(--ease) both; }
+.timeline li::before { display: none; }
+.timeline li.empty { padding-left: 0; color: var(--muted); }
+.timeline .node {
+  position: absolute;
+  left: 0; top: 0;
+  width: 40px; height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: var(--glass-strong);
+  box-shadow: var(--glow);
+}
+.timeline .node svg { width: 19px; height: 19px; fill: var(--accent); }
+.timeline li.blocked .node { border-color: rgba(var(--danger-rgb), 0.7); box-shadow: 0 0 18px rgba(var(--danger-rgb), 0.3); }
+.timeline li.blocked .node svg { fill: var(--danger); }
+.timeline li.failed .node svg { fill: var(--warn); }
+.timeline .entry { padding: 12px 14px; border-radius: 14px; background: var(--glass); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--glass-edge); }
+.timeline .said { font-size: 1.02rem; }
+
+/* --- camera: a line that scans while it looks, then the answer over the picture ------------ */
+
+.scan { position: absolute; inset: 0; pointer-events: none; overflow: hidden;
+  background:
+    linear-gradient(rgba(var(--accent-rgb), 0.07) 1px, transparent 1px) 0 0 / 100% 28px,
+    linear-gradient(90deg, rgba(var(--accent-rgb), 0.07) 1px, transparent 1px) 0 0 / 28px 100%; }
+.scan::before {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: 26%;
+  background: linear-gradient(to bottom, transparent, rgba(var(--accent-rgb), 0.28) 92%, rgba(var(--accent-rgb), 1) 100%);
+  box-shadow: 0 2px 22px rgba(var(--accent-rgb), 0.8);
+  animation: scan 1.9s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes scan { from { transform: translateY(-100%); } to { transform: translateY(390%); } }
+/* The photo that was taken lies over the live picture. (Before, it sat below
+   it, outside the frame: a chosen photo showed as a black box.) */
+#camera-still { position: absolute; inset: 0; }
+.camera-answer {
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  background: linear-gradient(to top, rgba(4, 8, 12, 0.86), rgba(4, 8, 12, 0.5));
+  border-top: 1px solid var(--line-strong);
+  color: #eef4f9;
+  animation: card-in 0.5s var(--ease) both;
+}
+
+/* --- small things -------------------------------------------------------------------------- */
+
+.nav-btn { transition: color 0.2s, background 0.2s, transform 0.15s; }
+.nav-btn:active { transform: scale(0.94); }
+.nav-btn.active { box-shadow: inset 0 0 0 1px var(--line); }
+.badge { -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.dot.on { box-shadow: 0 0 10px var(--accent); }
+.meter em { border-radius: 2px; }
+.segmented { background: var(--bg-raised); }
+
+/* On a phone the blur behind the big Settings cards costs too much: they are solid enough. */
+@media (max-width: 700px) {
+  .card { -webkit-backdrop-filter: none; backdrop-filter: none; min-width: 0; }
+  /* One column that never grows wider than the screen (a long row of buttons did that). */
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  .orb-wrap { width: min(34vh, 74vw, 330px); }
+  .reply { font-size: 1.08rem; }
+  .screen-head h1 { font-size: 1.45rem; }
+}
+@media (max-height: 700px) { .orb-wrap { width: min(30vh, 70vw, 280px); } }
+
+/* --- less motion ------------------------------------------------------------------------------
+   Used when "Reduce motion" is on in Settings, or the system asks for it. The
+   sphere stands still (see sphere.js), nothing slides or blurs in, and the
+   background does not move. */
+
+html.calm *, html.calm *::before, html.calm *::after {
+  animation-duration: 0.001s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001s !important;
+}
+html.calm .backdrop i { animation: none !important; }
+html.calm .scan::before { animation: none !important; transform: translateY(140%); }
+html.calm .acard .life { animation: none !important; display: none; }
+html.calm .intro { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .backdrop i { animation: none; }
+}

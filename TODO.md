@@ -21,6 +21,8 @@ What is left for you, what could not be tested on the real thing, and what is pl
 
 ## Built, but not run on the real thing
 
+- The new design on a real phone. It was checked at phone width in desktop Chrome, on this laptop's graphics chip. Whether the sphere stays at 60 frames a second on your phone, and how many points it settles on, shows in Settings, Look, on the phone itself. The soft sounds were not listened to (the test page was muted).
+
 - A human voice. Barge-in, stop words, the waiting times, the wake word and the voice lock were tested with the real microphone, speakers and models, but with computer-made speech. A second voice played from the same speakers at full volume stopped a reply after about 1.3 to 1.6 seconds, and one short word alone did not. A person at the laptop should do better, but that is not measured.
 - "Train my wake word", "Test wake word", "Add a sample" and "Test my voice" need you to speak. Their logic is tested with stand-ins.
 - The mute hotkey: macOS accepted Control+Option+M for the helper program. Pressing it was not tried (nothing here can press keys).

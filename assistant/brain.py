@@ -225,6 +225,11 @@ class Brain:
                     lang = language.detect(text)
             if reply is None:
                 reply = self._answer_pending(text, source, lang, on_text, on_reset)
+            if reply is None and language.is_clear_command(text, self.core.settings.name):
+                # "Clear": the answer cards on the Home screen go away. Nothing on
+                # the laptop is touched, so this needs no action and no AI.
+                reply = self._fixed(prompts.phrase(lang, "cleared"), on_text)
+                reply.ui = {"clear_cards": True}
             if reply is None:
                 reply = self._voice_switch(text, source, lang, on_text)
             if reply is None:
@@ -283,7 +288,8 @@ class Brain:
             return None
         name = self.core.settings.name
         silent = bool(self.core.settings.get("silent_mode"))
-        if (language.is_stop_command(text, name) or MEANT.match(text)
+        if (language.is_stop_command(text, name) or language.is_clear_command(text, name)
+                or MEANT.match(text)
                 or language.silent_request(text, silent) is not None
                 or MODE_PHRASE.search(" ".join(language.plain_words(text)))
                 or PRIVATE_PHRASE.search(" ".join(language.plain_words(text)))

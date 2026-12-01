@@ -230,3 +230,19 @@ What was found, and what was done:
 - Recovery: if the browser takes the microphone away, the app opens it again once and says so. If the connection drops, the app shows "Connecting again", reconnects and carries on; after 20 seconds without a connection the conversation ends with a message. The screen is kept awake during a conversation (Wake Lock), and the lock is asked for again when you come back to the page.
 - The old "record and upload" endpoint (`/api/audio`) is still there, but the app no longer uses it.
 - Sound is only accepted on a connection that showed a valid device token, only during a conversation, and at most 64 KB per piece.
+
+## Design: the new look
+
+- The sphere is drawn with plain WebGL, no library (`assistant/web/sphere.js`). The positions are worked out on the graphics chip from a few numbers per frame, so 4,200 points run at 60 frames a second on this laptop. If a browser has no WebGL, the earlier flat orb is used.
+- Fewer points on slower devices: a phone or a laptop with four cores or less starts with fewer (about 2,200 on a phone), and every 1.5 seconds the frame rate is checked. Under 48 frames a second the number of points goes down by a quarter, down to 700, and under 36 the picture also becomes coarser. It only ever goes down, so it cannot flicker between two numbers.
+- The look is in a second style sheet (`design.css`) on top of the first, which keeps the layout of every screen. So all five screens and every control are the ones that were there.
+- Answer cards get their facts from the laptop as a small, ready list (`assistant/cards.py`), not the raw action data. The app puts every text in as text. Web results show the title and the site, and only ordinary web links are kept.
+- A card leaves after 16 seconds (web results and photos after 24, a timer when it has ended). Pointing at a card holds it. Saying "clear" removes all of them: that is a rule in code, not an action, because nothing on the laptop is touched.
+- On a wide screen the cards stand at the right of the sphere. Below 1280 pixels they are under the words: the sphere becomes smaller, the words and cards scroll, and the talk button and command bar stay at the bottom, where the thumb is.
+- The status strip at the top is on every screen. The battery is the laptop's, also when seen on a phone. The two buttons at its end mute the laptop microphone (on the laptop only) and switch silent mode.
+- "Blocked" means the safety gate refused an action. Then the sphere flashes red and scatters. When the AI itself says no in words, without choosing an action, there is nothing to tell the app, so the sphere does not flash.
+- Themes: Cyan, Amber and Violet, each also as a light theme. In the light theme the accent is darker so that it can be read, and the points are drawn as solid dots because glowing light does not show on white.
+- Reduce motion: a switch in Settings, and it follows the system setting. The sphere then draws only when its state changes (measured: 0 frames a second while idle, against 60), the background does not move, and screens and cards appear without sliding.
+- The soft sounds (wake, done, error) are on by default and can be switched off. On the laptop the page does not play the wake sound, because the laptop plays its own.
+- Found and fixed on the way: a chosen or captured photo was not shown on the Camera screen (it sat below the live picture, outside the frame), and on a phone the Security and Settings cards were 13 pixels wider than the screen.
+- No film, game or brand design was used: a plain sphere of points, glass panels and one accent colour. A test fails if such a name appears in the page.

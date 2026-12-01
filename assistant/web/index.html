@@ -1,34 +1,49 @@
 <!doctype html>
-<html lang="en" data-accent="cyan">
+<html lang="en" data-accent="cyan" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#070b10">
+  <meta name="theme-color" content="#070b10" id="theme-color">
   <title>Assistant</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="design.css">
 </head>
 <body>
-  <div class="grid-bg" aria-hidden="true"></div>
+  <!-- The background: a dark field with slowly moving light -->
+  <div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
 
-  <!-- Small system panels at the edges (hidden on a phone) -->
-  <aside class="panel panel-tl" aria-label="Time">
-    <div class="panel-big" id="p-time">--:--</div>
-    <div class="panel-sub" id="p-date"></div>
-  </aside>
-  <aside class="panel panel-tr" aria-label="Laptop">
+  <!-- The status strip: time, battery, internet, which AI is answering, mute state -->
+  <header class="strip" id="strip" aria-label="Status">
+    <span class="strip-item strip-time" title="Time"><b id="p-time">--:--</b><small id="p-date"></small></span>
+    <span class="strip-item" id="strip-battery" title="Laptop battery">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="7.5" width="17" height="9" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="20.4" y="10.4" width="1.8" height="3.2" rx="0.6"/><rect id="s-battery-fill" x="4.4" y="9.4" width="13.2" height="5.2" rx="1"/></svg>
+      <b id="s-battery">--</b>
+    </span>
+    <span class="strip-item" title="Internet"><span class="dot" id="p-net-dot"></span><span id="p-net">Checking</span></span>
+    <span class="strip-item strip-ai" title="Which AI answered last, and the AI mode">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 13.9 9l6.6 1.9-6.600 1.900L12 19.400l-1.900-6.600L3.500 10.900 10.100 9 12 2.500Zm7 13 .8 2.700 2.700.8-2.700.8-.8 2.700-.8-2.700-2.700-.8 2.700-.8.8-2.700Z"/></svg>
+      <span id="p-provider">nobody yet</span><small id="p-mode">auto</small>
+    </span>
+    <button type="button" class="strip-item strip-btn" id="strip-mute" title="Microphone">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.900V21h2v-2.100A7 7 0 0 0 19 12h-2Z"/><path class="slash" d="M3.300 4.700 4.700 3.300l16 16-1.400 1.400-16-16Z"/></svg>
+      <span id="s-mute">Mic on</span>
+    </button>
+    <button type="button" class="strip-item strip-btn" id="strip-silent" title="The assistant's voice">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm11.500 3a4 4 0 0 0-2-3.500v7a4 4 0 0 0 2-3.500Z"/><path class="slash" d="M3.300 4.700 4.700 3.300l16 16-1.400 1.400-16-16Z"/></svg>
+      <span id="s-silent">Voice on</span>
+    </button>
+  </header>
+
+  <!-- Small system panels at the left edge (hidden on a phone) -->
+  <aside class="panel panel-tl" aria-label="Laptop">
     <div class="meter"><span>Battery</span><b id="p-battery">--</b><i><em id="p-battery-bar"></em></i></div>
     <div class="meter"><span>CPU</span><b id="p-cpu">--</b><i><em id="p-cpu-bar"></em></i></div>
     <div class="meter"><span>Memory</span><b id="p-mem">--</b><i><em id="p-mem-bar"></em></i></div>
   </aside>
-  <aside class="panel panel-bl" aria-label="Connection">
-    <div class="status-line"><span class="dot" id="p-net-dot"></span><span id="p-net">Checking</span></div>
-    <div class="panel-sub">AI mode: <b id="p-mode">auto</b></div>
-    <div class="panel-sub">Answered by: <b id="p-provider">nobody yet</b></div>
-  </aside>
-  <aside class="panel panel-br" aria-label="Voice parts">
+  <aside class="panel panel-bl" aria-label="Voice parts">
     <div class="status-line"><span class="dot" id="p-mic-dot"></span><span id="p-mic">Microphone</span></div>
     <div class="status-line"><span class="dot" id="p-wake-dot"></span><span id="p-wake">Wake phrase</span></div>
     <div class="status-line"><span class="dot" id="p-lock-dot"></span><span id="p-lock">Voice lock</span></div>
@@ -37,15 +52,16 @@
   <main id="app">
     <!-- HOME -->
     <section class="screen active" id="screen-home">
+      <!-- The stage: the sphere, the words and the answer cards. On a phone it
+           scrolls, and the talk button and the command bar stay below it. -->
+      <div class="stage" id="stage">
       <div class="orb-wrap">
-        <canvas id="orb" width="720" height="720" aria-hidden="true"></canvas>
+        <canvas id="sphere" aria-hidden="true"></canvas>
+        <canvas id="orb" width="720" height="720" aria-hidden="true" hidden></canvas>
         <button class="orb-button" id="orb-button" aria-label="Talk to the assistant"></button>
+        <div class="intro" id="intro" aria-hidden="true"><span id="intro-name"></span></div>
       </div>
       <div class="state-line" id="state-line" aria-live="polite">Starting</div>
-      <button type="button" class="talk-button" id="talk-button" hidden>
-        <span class="talk-dot" aria-hidden="true"></span>
-        <span class="talk-words"><b id="talk-button-label">Start talking</b><small id="talk-button-hint">One tap. Then just talk: I keep listening after each answer.</small></span>
-      </button>
       <div class="badges" id="badges">
         <button class="badge" id="badge-silent" hidden title="Silent mode is on: replies are text only. Click to let the assistant speak again.">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.6 3 2.7-2.700-1.300-1.300-2.700 2.700-2.700-2.700-1.300 1.300 2.700 2.700-2.700 2.700 1.300 1.300 2.700-2.700 2.700 2.700 1.300-1.300L16.600 12Z"/></svg>
@@ -56,6 +72,8 @@
           <span>Microphone muted</span>
         </button>
       </div>
+      <!-- The words and the answer cards. On a phone this part scrolls and the sphere stays. -->
+      <div class="flow" id="flow">
       <div class="transcript" id="transcript" aria-live="polite">
         <p class="heard" id="t-heard"></p>
         <p class="understood" id="t-understood" hidden></p>
@@ -70,6 +88,15 @@
         </div>
         <div class="notice" id="t-notice" hidden></div>
       </div>
+      <!-- Answer cards: beside the sphere on a laptop, under the transcript on a phone -->
+      <aside class="answer-cards" id="answer-cards" aria-label="Answers"></aside>
+      </div>
+      </div>
+      <!-- The big button that starts and ends a conversation (when this browser's microphone is used) -->
+      <button type="button" class="talk-button" id="talk-button" hidden>
+        <span class="talk-dot" aria-hidden="true"></span>
+        <span class="talk-words"><b id="talk-button-label">Start talking</b><small id="talk-button-hint">One tap. Then just talk: I keep listening after each answer.</small></span>
+      </button>
       <form class="command-bar" id="command-form" autocomplete="off">
         <button type="button" class="icon-btn mic" id="mic-button" aria-label="Push to talk" title="Push to talk (Space)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2Z"/></svg>
@@ -108,6 +135,7 @@
       <div class="camera-frame">
         <video id="camera-video" playsinline muted></video>
         <img id="camera-still" alt="The captured photo" hidden>
+        <div class="scan" id="camera-scan" aria-hidden="true" hidden></div>
         <div class="camera-answer" id="camera-answer" hidden></div>
         <div class="camera-empty" id="camera-empty">
           <button class="btn primary" id="camera-start">Turn the camera on</button>
@@ -247,11 +275,26 @@
             <span class="row"><input type="text" id="set-home_city" maxlength="60">
             <button class="btn" id="save-city">Save</button></span>
           </label>
+        </article>
+
+        <article class="card">
+          <h2>Look</h2>
           <label class="field">Colour
             <span class="segmented" data-setting="accent">
-              <button data-value="cyan">Cyan</button><button data-value="amber">Amber</button>
+              <button data-value="cyan">Cyan</button><button data-value="amber">Amber</button><button data-value="violet">Violet</button>
             </span>
           </label>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="set-light_theme"><span></span>Light theme</label>
+          </div>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="set-reduce_motion"><span></span>Reduce motion</label>
+          </div>
+          <p class="hint">With Reduce motion the sphere stands still and screens change without sliding. It is also used when your system asks for less motion.</p>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="set-ui_sounds"><span></span>Soft sounds for wake, done and error</label>
+          </div>
+          <p class="hint" id="sphere-line"></p>
         </article>
 
         <article class="card">

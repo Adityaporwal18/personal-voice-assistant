@@ -323,6 +323,21 @@ def own_words(heard: str, spoken: str) -> bool:
     return same / len(words) >= 0.7
 
 
+CLEAR_PHRASES = {
+    "clear", "clear it", "clear the screen", "clear screen", "clear the cards", "clear cards",
+    "clear all", "clear everything", "hide the cards", "hide cards", "saaf karo", "saaf kar do",
+    "screen saaf karo", "hata do", "sab hata do", "साफ़ करो", "साफ करो", "साफ़ कर दो", "हटा दो",
+    "सब हटा दो", "क्लियर", "क्लियर करो",
+}
+
+
+def is_clear_command(text: str, name: str = "") -> bool:
+    """True when the whole sentence only means "take the cards off the screen"."""
+    skip = POLITE_WORDS | set(name.lower().split())
+    words = [w for w in plain_words(text) if w not in skip]
+    return bool(words) and len(words) <= 4 and " ".join(words) in CLEAR_PHRASES
+
+
 # --- silent mode ---------------------------------------------------------------
 
 # The edges are "(?<!\S)" and "(?!\S)" (start or end of a word), because the
