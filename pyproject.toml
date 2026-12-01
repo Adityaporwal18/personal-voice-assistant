@@ -1,0 +1,13 @@
+[project]
+name = "personal-voice-assistant"
+version = "1.0.0"
+description = "A personal voice assistant for English and Hinglish that runs on your laptop."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Keep test files inside the project folder.
+addopts = "-q --basetemp=.pytest_tmp -p no:cacheprovider"
+markers = [
+    "slow: needs the downloaded speech models",
+]

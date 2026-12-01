@@ -1,0 +1,39 @@
+# Install with:  python -m pip install -r requirements.txt
+# Tested with Python 3.14 on macOS (Apple Silicon). Python 3.11 or newer is needed.
+
+# Brain
+anthropic>=2.15
+httpx>=0.28
+python-dotenv>=1.0
+
+# Storage and security
+cryptography>=44
+keyring>=25
+psutil>=7
+
+# Server and web app
+fastapi>=0.115
+uvicorn[standard]>=0.34
+python-multipart>=0.0.20
+segno>=1.6
+
+# Voice
+numpy>=2.1
+sounddevice>=0.5
+vosk>=0.3.44
+faster-whisper>=1.2
+kokoro-onnx>=0.4.7
+
+# Camera and face unlock
+opencv-python-headless>=4.10
+
+# Voice lock
+torch>=2.6
+torchaudio>=2.6
+speechbrain>=1.0.3
+
+# Web search
+ddgs>=9
+
+# Tests
+pytest>=8

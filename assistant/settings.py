@@ -1,0 +1,134 @@
+"""Settings the user can change while the app is running.
+
+They are stored in the database. Every setting has a default and a simple
+check, so a wrong value from the app or the AI is refused.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+from .db import Database
+
+DEFAULTS: dict[str, object] = {
+    # The name the assistant answers to. The wake phrase is "hey <name>".
+    "assistant_name": "Assistant",
+    # Language of speech: auto, en (English) or hi (Hindi and Hinglish).
+    "language": "auto",
+    # Kokoro voices: one English and one Hindi.
+    "voice_en": "af_heart",
+    "voice_hi": "hf_alpha",
+    "voice_speed": 1.0,
+    # Which AI services may be used: auto, paid, free or offline.
+    "ai_mode": "auto",
+    # Private mode forces offline AI until it is switched off.
+    "private_mode": False,
+    # Wake phrase listening on the laptop.
+    "wake_enabled": True,
+    "wake_sensitivity": 0.5,
+    # Voice lock and face unlock (they only work after enrolment).
+    "voice_lock": True,
+    "voice_threshold": 0.30,
+    "face_unlock": True,
+    # Speech model size. Empty means "pick by hardware".
+    "stt_model": "",
+    # Default city for the weather.
+    "home_city": "",
+    # Look of the app: cyan or amber.
+    "accent": "cyan",
+    # Let phones on the same Wi-Fi or Tailscale connect.
+    "phone_access": True,
+    # How many past exchanges the brain sees.
+    "memory_turns": 6,
+    # Names of actions the user switched off.
+    "disabled_actions": [],
+}
+
+CHOICES: dict[str, set] = {
+    "language": {"auto", "en", "hi"},
+    "ai_mode": {"auto", "paid", "free", "offline"},
+    "accent": {"cyan", "amber"},
+    "voice_en": {"af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george"},
+    "voice_hi": {"hf_alpha", "hf_beta", "hm_omega", "hm_psi"},
+}
+
+RANGES: dict[str, tuple[float, float]] = {
+    "voice_speed": (0.6, 1.5),
+    "wake_sensitivity": (0.0, 1.0),
+    "voice_threshold": (0.05, 0.9),
+    "memory_turns": (0, 20),
+}
+
+NAME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z ]{1,23}$")
+
+
+class SettingsError(ValueError):
+    """Raised when a setting name or value is not allowed."""
+
+
+class Settings:
+    def __init__(self, db: Database):
+        self._db = db
+        self._cache: dict[str, object] = {}
+        for row in db.query("SELECT key, value FROM settings"):
+            if row["key"] in DEFAULTS:
+                self._cache[row["key"]] = json.loads(row["value"])
+
+    def get(self, key: str):
+        if key not in DEFAULTS:
+            raise SettingsError(f"Unknown setting: {key}")
+        return self._cache.get(key, DEFAULTS[key])
+
+    def all(self) -> dict[str, object]:
+        return {key: self.get(key) for key in DEFAULTS}
+
+    def set(self, key: str, value) -> None:
+        value = self._check(key, value)
+        self._cache[key] = value
+        self._db.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, json.dumps(value)),
+        )
+
+    def _check(self, key: str, value):
+        if key not in DEFAULTS:
+            raise SettingsError(f"Unknown setting: {key}")
+        default = DEFAULTS[key]
+        if isinstance(default, bool):
+            if not isinstance(value, bool):
+                raise SettingsError(f"{key} must be true or false")
+        elif isinstance(default, (int, float)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise SettingsError(f"{key} must be a number")
+            low, high = RANGES.get(key, (float("-inf"), float("inf")))
+            if not low <= value <= high:
+                raise SettingsError(f"{key} must be between {low} and {high}")
+            value = int(value) if isinstance(default, int) else float(value)
+        elif isinstance(default, list):
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise SettingsError(f"{key} must be a list of names")
+        else:
+            if not isinstance(value, str) or len(value) > 200:
+                raise SettingsError(f"{key} must be short text")
+            value = value.strip()
+        if key in CHOICES and value not in CHOICES[key]:
+            raise SettingsError(f"{key} must be one of: {', '.join(sorted(CHOICES[key]))}")
+        if key == "assistant_name" and not NAME_PATTERN.match(value):
+            raise SettingsError("The name must be 2 to 24 letters (spaces allowed)")
+        return value
+
+    # Handy shortcuts used in several places.
+    @property
+    def name(self) -> str:
+        return str(self.get("assistant_name"))
+
+    @property
+    def wake_phrase(self) -> str:
+        return f"hey {self.name.lower()}"
+
+    @property
+    def effective_mode(self) -> str:
+        """Private mode wins over the chosen AI mode."""
+        return "offline" if self.get("private_mode") else str(self.get("ai_mode"))

@@ -1,0 +1,22 @@
+# Secrets: never commit keys
+.env
+*.key
+*.pem
+
+# Local data: database, voice print, face data, notes, screenshots
+data/
+.smoke/
+
+# Downloaded AI models (large)
+models/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.pytest_tmp/
+.cache/
+
+# macOS
+.DS_Store
