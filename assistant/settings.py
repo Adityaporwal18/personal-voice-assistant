@@ -52,6 +52,14 @@ DEFAULTS: dict[str, object] = {
     "home_city": "",
     # Words the speech model should expect: names, apps, places.
     "extra_words": "",
+    # People you talk about (names), also for speech to text and name repair.
+    "contacts": "",
+    # Send speech to Groq's hosted Whisper when online (more accurate). Off:
+    # speech to text always runs on the laptop.
+    "cloud_stt": True,
+    # Cleaning of the microphone sound.
+    "noise_suppression": True,
+    "auto_gain": True,
     # Language of camera and screen answers: auto follows the last command.
     "camera_language": "auto",
     # Look of the app: cyan or amber.
@@ -83,6 +91,9 @@ RANGES: dict[str, tuple[float, float]] = {
     "voice_threshold": (0.05, 0.9),
     "memory_turns": (0, 20),
 }
+
+# Settings that hold a list of words may be longer than the others.
+LONG_TEXT = {"extra_words": 600, "contacts": 600}
 
 NAME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z ]{1,23}$")
 SOUNDS_PATTERN = re.compile(r"^[A-Za-z][A-Za-z ]{0,39}$")
@@ -136,7 +147,7 @@ class Settings:
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                 raise SettingsError(f"{key} must be a list of names")
         else:
-            if not isinstance(value, str) or len(value) > 200:
+            if not isinstance(value, str) or len(value) > LONG_TEXT.get(key, 200):
                 raise SettingsError(f"{key} must be short text")
             value = value.strip()
         if key in CHOICES and value not in CHOICES[key]:

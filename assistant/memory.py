@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 
 from .db import Database
@@ -13,17 +14,28 @@ class Memory:
 
     # --- conversation ------------------------------------------------------
 
-    def add_turn(self, role: str, text: str, provider: str = "", device: str = "") -> None:
-        if text:
-            self._db.execute(
-                "INSERT INTO turns (ts, role, text, provider, device) VALUES (?, ?, ?, ?, ?)",
-                (time.time(), role, self._db.cipher.enc(text), provider, device),
-            )
+    def add_turn(self, role: str, text: str, provider: str = "", device: str = "",
+                 meta: dict | None = None) -> int:
+        """Save one thing that was said. "meta" holds small facts about it, such
+        as which speech engine heard it and how long each step took."""
+        if not text:
+            return 0
+        return self._db.execute(
+            "INSERT INTO turns (ts, role, text, provider, device, meta) VALUES (?, ?, ?, ?, ?, ?)",
+            (time.time(), role, self._db.cipher.enc(text), provider, device,
+             json.dumps(meta) if meta else None),
+        )
+
+    def set_meta(self, turn_id: int, meta: dict) -> None:
+        if turn_id:
+            self._db.execute("UPDATE turns SET meta = ? WHERE id = ?",
+                             (json.dumps(meta), turn_id))
 
     def recent_turns(self, limit: int = 50) -> list[dict]:
         rows = self._db.query("SELECT * FROM turns ORDER BY id DESC LIMIT ?", (int(limit),))
         for row in rows:
             row["text"] = self._db.cipher.dec(row["text"])
+            row["meta"] = json.loads(row["meta"]) if row.get("meta") else {}
         return list(reversed(rows))
 
     def recent_messages(self, exchanges: int) -> list[dict]:

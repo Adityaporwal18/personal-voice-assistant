@@ -12,6 +12,7 @@ class Source:
     local: bool = True           # True when the command came from the laptop itself
     verified: bool = True        # voice lock passed, or the PIN was typed
     image: bytes | None = None   # a photo sent with the command (phone camera)
+    heard: dict | None = None    # speech to text facts: engine, confidence, seconds
 
 
 @dataclass
@@ -38,6 +39,7 @@ class Reply:
     ui: dict | None = None
     lang: str = "en"
     stopped: bool = False                       # the command was only "stop" or "be quiet"
+    turn_id: int = 0                            # where the reply is saved (for stage times)
 
     def public(self) -> dict:
         return {

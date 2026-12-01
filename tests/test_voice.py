@@ -691,3 +691,60 @@ def test_typed_stop_word_stops_the_voice(data_dir):
     laptop = browser(core, app=create_app(core))
     assert laptop.post("/api/command", json={"text": "chup"}).json() == {"text": "", "stopped": True}
     assert all(p.log == [] for p in core.router.providers.values())
+
+
+# --- only a voice near the laptop counts ------------------------------------------------
+
+def voice(amplitude, n=1):
+    wave = (np.sin(np.arange(FRAME) / 5.0) * amplitude).astype(np.int16)
+    return [wave.copy() for _ in range(n)]
+
+
+class SpeechEverywhere:
+    """A voice detector that calls every frame above a whisper "speech" (a video is playing)."""
+
+    def feed(self, frame):
+        return 0.9 if np.abs(frame).max() > 100 else 0.0
+
+    def reset(self): pass
+
+
+def test_a_video_in_the_room_does_not_keep_the_recording_going():
+    """The user speaks, then stops. A quieter voice from a video goes on and on."""
+    endpointer = Endpointer(SpeechEverywhere(), silence_after=1.5)
+    frames = quiet(3) + voice(6000, 12) + voice(900, 60)       # the video is 15% as loud
+    results = [endpointer.feed(f) for f in frames]
+    assert "done" in results
+    ended = results.index("done")
+    assert 3 + 12 + 17 <= ended <= 3 + 12 + 21                 # about 1.5 seconds after the user
+    assert endpointer.user_level() > 3000
+
+
+def test_without_the_rule_it_would_have_run_on():
+    endpointer = Endpointer(SpeechEverywhere(), silence_after=1.5)
+    endpointer.NEAR = 0.0                                      # the rule switched off
+    results = [endpointer.feed(f) for f in quiet(3) + voice(6000, 12) + voice(900, 60)]
+    assert "done" not in results
+
+
+def test_a_quieter_user_is_still_heard():
+    """Speaking a bit more softly than before must not cut the user off."""
+    endpointer = Endpointer(SpeechEverywhere(), silence_after=1.5, near_level=4000.0)
+    results = [endpointer.feed(f) for f in quiet(2) + voice(2600, 10) + quiet(20)]
+    assert results.count("speech") >= 10 and results[-1] == "done"
+
+
+def test_a_far_voice_does_not_start_a_recording_when_the_users_level_is_known():
+    endpointer = Endpointer(SpeechEverywhere(), start_timeout=2.0, near_level=4000.0)
+    results = [endpointer.feed(f) for f in voice(900, 30)]      # only the video
+    assert "speech" not in results and results[-1] == "timeout"
+
+
+def test_the_loop_remembers_how_loud_the_user_is(data_dir):
+    mic = FakeMic(quiet(2) + loud(8) + quiet(22))
+    core, loop, _ = make_loop(data_dir, mic=mic)
+    assert loop._near_level() is None
+    assert loop._record() is not None
+    assert loop._near_level() > 3000                           # learned from that command
+    loop._user_level_at -= 400                                 # six minutes later
+    assert loop._near_level() is None                          # too old to trust

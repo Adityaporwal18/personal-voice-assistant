@@ -49,9 +49,15 @@ class Runtime:
         def load_speech() -> None:
             from .audio.stt import Transcriber
 
+            def cloud_allowed() -> bool:
+                # Speech may go to Groq only in the modes that use free cloud
+                # services. Private, Offline only and Paid only keep it on the laptop.
+                return (core.settings.effective_mode in ("auto", "free")
+                        and core.router.is_online())
+
             self.transcriber = Transcriber(
                 core.recommended, core.settings, groq=core.router.providers.get("groq"),
-                allow_cloud=lambda: core.settings.effective_mode in ("auto", "free"))
+                allow_cloud=cloud_allowed)
             self.transcriber.load()
 
         def load_wake() -> None:
@@ -87,8 +93,7 @@ class Runtime:
         def load_frontend() -> None:
             from .audio.frontend import FrontEnd
 
-            self.frontend = FrontEnd(echo=bool(core.settings.get("echo_cancellation")),
-                                     noise=False, gain=False)
+            self.frontend = self.new_frontend()
 
         def load_vad() -> None:
             from .audio.vad import SileroVad
@@ -145,10 +150,32 @@ class Runtime:
             "problems": dict(self.problems),
         }
 
+    def new_frontend(self):
+        """The microphone cleaner, set up the way Settings says."""
+        from .audio.frontend import FrontEnd
+
+        settings = self.core.settings
+        return FrontEnd(echo=bool(settings.get("echo_cancellation")),
+                        noise=bool(settings.get("noise_suppression")),
+                        gain=bool(settings.get("auto_gain")))
+
+    def apply_audio_settings(self) -> None:
+        """A cleaning switch was changed: build the cleaner again and put it in place."""
+        try:
+            self.frontend = self.new_frontend()
+        except Exception as exc:
+            self.problems["echo_cancelling"] = str(exc)[:200]
+            return
+        if self.player is not None:
+            self.player.frontend = self.frontend
+        if self.loop is not None:
+            self.loop.mic.frontend = self.frontend
+
     def wake_check(self, audio) -> str:
         """What the local speech model hears in a short clip, in English letters."""
         name = self.core.settings.name
-        return self.transcriber.transcribe(audio, f"Hey {name}", language="en")[0]
+        return self.transcriber.transcribe(audio, f"Hey {name}", language="en",
+                                           local_only=True)[0]
 
     def rename(self, name: str) -> list[str]:
         """Tell the wake phrase spotter about a new name (or a new "sounds like")."""

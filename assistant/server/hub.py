@@ -61,7 +61,7 @@ class Hub:
     def broadcast(self, event: dict) -> None:
         for connection in list(self._connections):
             # Microphone level updates are frequent and only useful on the laptop.
-            if event["type"] == "level" and not connection.local:
+            if event["type"] in ("level", "mic_level", "wake_heard") and not connection.local:
                 continue
             connection.push(event)
 

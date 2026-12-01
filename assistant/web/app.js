@@ -195,6 +195,9 @@ function onEvent(event) {
     case "wake_heard":
       showWakeHeard(event);
       break;
+    case "mic_level":
+      showMicLevel(event);
+      break;
     case "quit":
       showStopped();
       break;
@@ -617,6 +620,7 @@ function renderActivity() {
     const reply = turns.slice(index + 1).find((t) => t.role === "assistant" && t.device === turn.device && t.ts <= end);
     exchanges.push({
       ts: turn.ts, said: turn.text, reply: reply?.text || "", provider: reply?.provider || "",
+      stt: turn.meta?.stt || null, timing: reply?.meta?.timing || null,
       device: devices[turn.device] || turn.device,
       actions: actions.filter((a) => a.device === turn.device && a.ts >= turn.ts - 0.5 && a.ts < end)
         .sort((a, b) => a.ts - b.ts),
@@ -630,8 +634,22 @@ function renderActivity() {
       <div class="when">${esc(timeText(item.ts))} · ${esc(item.device)}${item.provider ? ` · ${esc(item.provider)}` : ""}</div>
       <div class="said">${esc(item.said)}</div>
       <div class="answer">${esc(item.reply)}</div>
+      ${detailLine(item)}
       <div class="chips">${chipsHtml(item.actions.map((a) => ({ action: a.action, status: a.status, message: a.detail })))}</div>
     </li>`).join("") : '<li class="empty">Nothing here yet. Ask the assistant something.</li>';
+}
+
+// One small line under each exchange: who heard it, and how long each step took.
+function detailLine(item) {
+  const parts = [];
+  if (item.stt) parts.push(`heard by ${esc(item.stt.engine_label)} (${Math.round(item.stt.confidence * 100)}% sure)`);
+  const t = item.timing;
+  if (t) {
+    const steps = [["speech_to_text", "speech to text"], ["first_text", "first words"], ["first_sound", "first sound"], ["total", "total"]]
+      .filter(([key]) => t[key] !== undefined).map(([key, label]) => `${label} ${Number(t[key]).toFixed(1)} s`);
+    if (steps.length) parts.push(steps.join(" · "));
+  }
+  return parts.length ? `<div class="detail">${parts.join(" · ")}</div>` : "";
 }
 
 $("activity-filters").addEventListener("click", (event) => {
@@ -963,7 +981,7 @@ $("pin-form").addEventListener("submit", async (event) => {
 
 // Settings that are a plain on/off switch: the input is called "set-<key>".
 const SWITCHES = ["wake_enabled", "phone_access", "voice_lock", "face_unlock", "private_mode",
-  "silent_mode", "barge_in", "echo_cancellation"];
+  "silent_mode", "barge_in", "echo_cancellation", "noise_suppression", "auto_gain", "cloud_stt"];
 
 const MODE_HINTS = {
   auto: "Claude answers first. If it fails, Gemini, then Groq, then the offline model take over.",
@@ -995,6 +1013,11 @@ async function loadSettings() {
     $("set-assistant_name").value = settings.assistant_name;
     $("set-home_city").value = settings.home_city;
     $("set-extra_words").value = settings.extra_words;
+    $("set-contacts").value = settings.contacts;
+    const stt = info.speech_to_text || {};
+    $("stt-line").textContent = `The next command will be heard by: ${stt.label || "not loaded"}.`
+      + (stt.cloud_error ? ` The cloud engine failed last time (${stt.cloud_error}), so the laptop is used for a minute.` : "");
+    startMicMeter();
     setSliders(settings);
     for (const key of SWITCHES) if ($(`set-${key}`) && key in settings) $(`set-${key}`).checked = settings[key];
     $("barge-hint").hidden = !store.me.local;
@@ -1134,6 +1157,26 @@ $("save-city").addEventListener("click", async () => {
 $("save-words").addEventListener("click", async () => {
   if (await saveSetting("extra_words", $("set-extra_words").value.trim())) toast("Words saved.");
 });
+$("save-contacts").addEventListener("click", async () => {
+  if (await saveSetting("contacts", $("set-contacts").value.trim())) toast("Names saved.");
+});
+
+// The live microphone meter. The backend sends levels for 20 seconds at a time,
+// and the page asks again for as long as Settings stays open.
+let meterTimer = null;
+async function startMicMeter() {
+  clearTimeout(meterTimer);
+  if (!store.me.local || activeScreen() !== "settings" || !store.info?.parts?.microphone) return;
+  try { await api("/api/mic/meter", { method: "POST", body: { seconds: 20 } }); } catch { return; }
+  meterTimer = setTimeout(startMicMeter, 18000);
+}
+
+function showMicLevel(event) {
+  $("mic-level").style.width = `${Math.round(Math.min(1, event.level * 2.5) * 100)}%`;
+  const voice = event.speech !== null && event.speech >= 0.5;
+  $("mic-voice").textContent = event.speech === null ? "level only" : voice ? "voice" : "quiet";
+  $("mic-voice").classList.toggle("on", voice);
+}
 
 document.querySelectorAll(".segmented").forEach((group) => {
   group.addEventListener("click", async (event) => {

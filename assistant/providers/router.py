@@ -63,6 +63,9 @@ class Router:
         self._last_error: dict[str, str] = {}
         self.last_used = ""   # name of the service that answered last
 
+    def is_online(self) -> bool:
+        return bool(self._online())
+
     @property
     def mode(self) -> str:
         mode = self._get_mode()

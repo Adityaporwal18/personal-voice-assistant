@@ -22,7 +22,7 @@ from collections import deque
 
 import numpy as np
 
-from .. import language, prompts
+from .. import language, prompts, understand
 from ..types import Source
 from .io import DONE_SOUND, WAKE_SOUND, Mic, Player, loudness, to_float, tone
 from .respond import Responder
@@ -71,7 +71,16 @@ class VoiceLoop:
         self.wake_test_until = 0.0
         # A request from another part of the app to record a short clip.
         self._capture: dict | None = None
+        # How loud the user's own voice is (learned from the wake phrase and
+        # from each command), and when that was last heard.
+        self._user_level = 0.0
+        self._user_level_at = 0.0
         self._woke_by_voice = False
+        # The live microphone meter in Settings is shown until this time.
+        self.meter_until = 0.0
+        self._meter_count = 0
+        fresh = getattr(vad, "clone", None)
+        self._meter_vad = fresh() if fresh else None
         if wake is not None:
             wake.on_heard = self._wake_heard
         self._recent: deque = deque(maxlen=12)
@@ -174,6 +183,8 @@ class VoiceLoop:
             if self._capture is not None:
                 self._fill_capture(frame)
                 continue
+            if time.time() < self.meter_until:
+                self._show_level(frame)
             # A microphone that macOS has not allowed gives pure zeros.
             self._zero_frames = self._zero_frames + 1 if not frame.any() else 0
             if (self._zero_frames > 60) != self.silent:
@@ -203,6 +214,7 @@ class VoiceLoop:
                 elif heard == "wake" and time.time() < self.wake_test_until:
                     self.player.play(tone(WAKE_SOUND), 24000)    # a test: only show it
                 elif heard == "wake" and self.core.state == "idle":
+                    self._woke_by_voice = True
                     if getattr(self.wake, "command_follows", False):
                         # The user went straight on with the command. Keep the
                         # last moments of sound, so its first word is not lost.
@@ -213,6 +225,16 @@ class VoiceLoop:
     def _recent_wake(self, frames: int) -> list:
         ring = getattr(self.wake, "_ring", None)
         return list(ring)[-frames:] if ring else []
+
+    def _show_level(self, frame: np.ndarray) -> None:
+        """The live microphone meter in Settings: loudness, and "is this a voice"."""
+        self._meter_count += 1
+        if self._meter_count % 2:
+            return
+        speech = self._meter_vad.feed(frame) if self._meter_vad is not None else None
+        self.core.events.publish(
+            "mic_level", level=round(min(1.0, loudness(frame) / 6000.0), 3),
+            speech=None if speech is None else round(speech, 2))
 
     def _fill_capture(self, frame: np.ndarray) -> None:
         request = self._capture
@@ -243,12 +265,15 @@ class VoiceLoop:
         self.core.set_state("listening", LAPTOP)
         self._talk.clear()
         self._cancel_listen.clear()
+        # The Silero voice detector decides where speech starts and ends. Without
+        # it, loudness is used.
+        fresh = getattr(self.vad, "clone", None)
         endpointer = Endpointer(
-            EnergyVad(self._noise),
+            fresh() if fresh else EnergyVad(self._noise),
             silence_after=float(settings.get("end_silence_s")),
             start_timeout=follow_up or float(settings.get("listen_start_s")),
             ignore_first=0.0 if before else 0.35,
-            before=before)
+            before=before, near_level=self._near_level())
         last_level = 0.0
         while self._running:
             frame = self.mic.read(timeout=0.5)
@@ -268,7 +293,29 @@ class VoiceLoop:
             if result == "done" or self._talk.is_set():
                 self._talk.clear()
                 break
+        # Remember how loud the user's voice was, for the next recording.
+        level = endpointer.user_level()
+        if level:
+            self._user_level, self._user_level_at = level, time.time()
         return to_float(endpointer.audio())
+
+    def _near_level(self) -> float | None:
+        """How loud the user's voice is, if it was heard in the last few minutes.
+
+        After the wake phrase it is taken from the phrase itself. The
+        recorder then ignores voices that are much quieter (a video, people
+        in the next room).
+        """
+        ring = getattr(self.wake, "_ring", None) if self.wake is not None else None
+        if self._woke_by_voice and ring:
+            self._woke_by_voice = False
+            levels = sorted(loudness(frame) for frame in list(ring)[-12:])
+            if levels and levels[-1] > 0:
+                self._user_level = levels[int(len(levels) * 0.8)]
+                self._user_level_at = time.time()
+        if self._user_level and time.time() - self._user_level_at < 300:
+            return self._user_level
+        return None
 
     def _handle(self, audio: np.ndarray, addressed: bool = True) -> None:
         """Handle one recording.
@@ -292,11 +339,14 @@ class VoiceLoop:
                 self._speak_fixed(prompts.phrase("en", "not_verified"))
             return
 
-        text, _lang = self.transcriber.transcribe(audio, hint_words(core.settings))
+        heard = self._hear(audio)
+        text = heard[0]
         if not text:
             if addressed:
                 self.player.play(tone(DONE_SOUND), 24000)
             return
+        # Which engine heard it, and how sure it was (shown on the Activity screen).
+        source.heard = heard.public() if hasattr(heard, "public") else None
         if language.is_stop_command(text, core.settings.name):
             # "Stop", "chup", "bas": the voice is already off. Nothing else to do,
             # unless a question is waiting, which the brain then cancels.
@@ -304,7 +354,7 @@ class VoiceLoop:
             if core.brain.pending() is None:
                 core.events.publish("stopped", device=LAPTOP)
                 return
-        core.events.publish("heard", text=text, device=source.device)
+        core.events.publish("heard", text=text, device=source.device, stt=source.heard)
 
         timing = {"speech_to_text": round(time.time() - started, 2)}
         self._barge_hits.clear()
@@ -323,6 +373,15 @@ class VoiceLoop:
         if reply.pending:
             # A "yes or no" question is waiting: always listen for the answer.
             self._follow_up = max(self._follow_up, QUESTION_WAIT)
+
+    def _hear(self, audio: np.ndarray):
+        """Speech to text, with the expected words and the user's usual language as hints."""
+        core = self.core
+        try:
+            return self.transcriber.transcribe(audio, understand.hint_words(core),
+                                               likely=core.reply_lang(LAPTOP))
+        except TypeError:
+            return self.transcriber.transcribe(audio, understand.hint_words(core))
 
     # --- while the assistant is thinking and speaking ---------------------------
 
@@ -385,13 +444,3 @@ def len_frame() -> int:
     from .io import FRAME
 
     return FRAME
-
-
-def hint_words(settings) -> str:
-    """Words the speech model should expect: the name, the city, common apps."""
-    words = [settings.name, "Chrome", "YouTube", "WhatsApp", "Spotify"]
-    if settings.get("home_city"):
-        words.append(str(settings.get("home_city")))
-    if settings.get("extra_words"):
-        words.append(str(settings.get("extra_words")))
-    return ", ".join(words)

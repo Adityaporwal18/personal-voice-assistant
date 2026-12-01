@@ -39,7 +39,8 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 # Settings a paired phone may change. Everything else needs the laptop.
 PHONE_SETTINGS = {"ai_mode", "private_mode", "accent", "language", "voice_en", "voice_hi",
-                  "voice_speed", "home_city", "extra_words", "camera_language", "silent_mode"}
+                  "voice_speed", "home_city", "extra_words", "camera_language", "silent_mode",
+                  "contacts"}
 PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "tailscale-user-login")
 MAX_UPLOAD = 12 * 1024 * 1024
 VOICE_SAMPLES_NEEDED = 5
@@ -169,7 +170,19 @@ def create_app(core, runtime=None) -> FastAPI:
             "hardware": core.hardware.as_dict(),
             "recommended": core.recommended,
             "pending": core.brain.pending(),
+            "speech_to_text": speech_status(),
         }
+
+    def speech_status() -> dict:
+        """Which engine would hear the next command."""
+        from ..audio.stt import ENGINE_LABELS
+
+        transcriber = runtime.transcriber if runtime is not None else None
+        if transcriber is None or not hasattr(transcriber, "engine"):
+            return {"engine": "", "label": "not loaded", "cloud_error": ""}
+        engine = transcriber.engine()
+        return {"engine": engine, "label": ENGINE_LABELS[engine],
+                "cloud_error": transcriber.cloud_error}
 
     @app.post("/api/quit")
     def quit_app(who: Client = Depends(laptop_only)):
@@ -225,8 +238,8 @@ def create_app(core, runtime=None) -> FastAPI:
         return await run_in_threadpool(handle_audio, who, data)
 
     def handle_audio(who: Client, data: bytes) -> dict:
+        from .. import understand
         from ..audio.io import decode
-        from ..audio.loop import hint_words
 
         if runtime is None or runtime.transcriber is None:
             raise HTTPException(503, "Speech to text is still loading. Try again in a moment.")
@@ -242,14 +255,17 @@ def create_app(core, runtime=None) -> FastAPI:
             core.events.publish("rejected", score=round(score, 2), device=who.device)
             return {"rejected": True, "heard": "", "text": prompts.phrase("en", "not_verified")}
         try:
-            text, _lang = runtime.transcriber.transcribe(samples, hint_words(core.settings))
+            heard = runtime.transcriber.transcribe(samples, understand.hint_words(core),
+                                                   likely=core.reply_lang(who.device))
         except RuntimeError as exc:
             raise HTTPException(503, str(exc)) from exc
+        text = heard[0]
         if not text:
             return {"heard": "", "text": ""}
-        core.events.publish("heard", text=text, device=who.device)
+        stt = heard.public() if hasattr(heard, "public") else None
+        core.events.publish("heard", text=text, device=who.device, stt=stt)
         timing = {"speech_to_text": round(time.time() - started, 2)}
-        reply = responder.respond(text, Source(device=who.device, local=who.local),
+        reply = responder.respond(text, Source(device=who.device, local=who.local, heard=stt),
                                   play_for(who), timing, started)
         return {"heard": text, **(reply.public() if reply else {"text": ""})}
 
@@ -370,11 +386,21 @@ def create_app(core, runtime=None) -> FastAPI:
             unknown = runtime.rename(core.settings.name)
         if "ai_mode" in clean or "private_mode" in clean:
             core.router.clear_cooldowns()
-        if "echo_cancellation" in clean and runtime is not None and runtime.frontend is not None:
-            runtime.frontend.echo = bool(clean["echo_cancellation"])
+        if runtime is not None and {"echo_cancellation", "noise_suppression",
+                                    "auto_gain"} & set(clean):
+            runtime.apply_audio_settings()
         publish_settings(core)
         return {"settings": core.settings.all(), "wake_unknown_words": unknown,
                 "wake": runtime.wake_status() if runtime is not None else None}
+
+    @app.post("/api/mic/meter")
+    def mic_meter(body: dict, who: Client = Depends(laptop_only)):
+        """Show the live microphone level in Settings for the next seconds."""
+        if runtime is None or runtime.loop is None:
+            raise HTTPException(409, "The laptop microphone is not running.")
+        seconds = min(60.0, max(0.0, float(body.get("seconds", 20))))
+        runtime.loop.meter_until = time.time() + seconds
+        return {"seconds": seconds}
 
     # --- the wake word: status, test and training -------------------------------------------
 

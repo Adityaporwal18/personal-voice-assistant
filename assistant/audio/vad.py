@@ -96,14 +96,22 @@ class Endpointer:
 
     start_timeout:  how long to wait for the first word
     silence_after:  how long a pause must be before the command counts as finished
+    near_level:     how loud the user's voice is, if that is already known
+
+    Only a voice near the laptop counts. A television, a video or people
+    talking further away are speech too, but they are much quieter than the
+    user. Without this rule, a recording would never end while a video plays
+    in the room (measured: it ran to the 30 second limit).
     """
 
     START = 0.5      # a frame at or above this is speech
     KEEP = 0.35      # once speaking, a frame at or above this still counts
+    NEAR = 0.3       # a voice quieter than this share of the user's level is "not the user"
+    LEARN_FRAMES = 6 # the user's level is learned from the first half second of speech
 
     def __init__(self, vad=None, silence_after: float = 1.5, max_seconds: float = 30.0,
                  start_timeout: float = 8.0, ignore_first: float = 0.0,
-                 before: list[np.ndarray] | None = None):
+                 before: list[np.ndarray] | None = None, near_level: float | None = None):
         self.vad = vad or EnergyVad()
         self.silence_after = silence_after
         self.max_seconds = max_seconds
@@ -117,6 +125,8 @@ class Endpointer:
         self._silence = 0.0
         self._elapsed = 0.0
         self.speech_seconds = 0.0     # how much of the recording was speech
+        self.near_level = near_level
+        self._levels: list[float] = []   # loudness of the speech frames (to learn the level)
 
     @property
     def started(self) -> bool:
@@ -127,25 +137,46 @@ class Endpointer:
         """Seconds of quiet since the last speech."""
         return self._silence
 
+    def user_level(self) -> float | None:
+        """How loud the user's voice was in this recording."""
+        if len(self._levels) < 3:
+            return self.near_level
+        return float(np.percentile(self._levels, 75))
+
+    def _is_speech(self, frame: np.ndarray, needed: float) -> bool:
+        if self.vad.feed(frame) < needed:
+            return False
+        level = loudness(frame)
+        near = self.near_level
+        if near is None and len(self._levels) >= self.LEARN_FRAMES:
+            near = float(np.percentile(self._levels, 75))    # learned from this recording
+        if near is not None and level < self.NEAR * near:
+            return False              # speech, but far away: not the user
+        self._levels.append(level)
+        return True
+
     def feed(self, frame: np.ndarray) -> str:
         """Add one frame. Returns "wait", "speech", "done" or "timeout"."""
         self.frames.append(frame)
         self._elapsed += FRAME_SECONDS
-        level = self.vad.feed(frame) if self._elapsed > self.ignore_first else 0.0
+        listening = self._elapsed > self.ignore_first
 
         if not self._started:
-            self._speech_run = self._speech_run + 1 if level >= self.START else 0
+            speech = listening and self._is_speech(frame, self.START)
+            self._speech_run = self._speech_run + 1 if speech else 0
             if self._speech_run >= 2:        # two speech frames in a row: the user began
                 self._started = True
                 self.speech_seconds += 2 * FRAME_SECONDS
                 return "speech"
+            if not speech:
+                self._levels = self._levels[:-1] if self._speech_run else self._levels
             if self._elapsed > self.start_timeout:
                 return "timeout"
             # Keep only half a second from before the speech starts.
             self.frames = self.frames[-6:]
             return "wait"
 
-        if level >= self.KEEP:
+        if listening and self._is_speech(frame, self.KEEP):
             self._silence = 0.0
             self.speech_seconds += FRAME_SECONDS
         else:

@@ -242,11 +242,42 @@
             <label class="switch"><input type="checkbox" id="set-silent_mode"><span></span>Silent mode (text replies only)</label>
           </div>
           <p class="hint">You can also say "don't talk", "silent mode" or "mat bolo", and "you can talk" or "bolo" to end it. Alarms still ring.</p>
-          <label class="field">Words it should know (names, apps, places)
-            <span class="row"><input type="text" id="set-extra_words" maxlength="200" placeholder="for example Riya, Figma, Rajwada">
+        </article>
+
+        <article class="card">
+          <h2>Speech to text</h2>
+          <p class="hint" id="stt-line"></p>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="set-cloud_stt" class="laptop-only"><span></span>Use Groq's Whisper large when online</label>
+          </div>
+          <p class="hint">More accurate, most of all for Hindi and Hinglish. Your spoken command is sent to Groq for this. Off, in private mode, in Offline only and Paid only mode, and with no internet, speech to text runs on this laptop.</p>
+          <label class="field">Words it should know (apps, places, special terms)
+            <span class="row"><input type="text" id="set-extra_words" maxlength="600" placeholder="for example Figma, Rajwada, Kubernetes">
             <button class="btn" id="save-words">Save</button></span>
           </label>
-          <p class="hint">Helps when a name or an app is misheard. Check the transcript on the Home screen to see what was heard.</p>
+          <label class="field">People you talk about
+            <span class="row"><input type="text" id="set-contacts" maxlength="600" placeholder="for example Riya, Aarav, Mr Sharma">
+            <button class="btn" id="save-contacts">Save</button></span>
+          </label>
+          <p class="hint">These words, the assistant's name, your app names and names from things you asked it to remember are given to the speech model as a hint with every command. They are also used to repair misheard names.</p>
+        </article>
+
+        <article class="card">
+          <h2>Microphone</h2>
+          <div class="meter-row laptop-only-block">
+            <div class="level" aria-hidden="true"><em id="mic-level"></em></div>
+            <span class="tag" id="mic-voice">quiet</span>
+          </div>
+          <p class="hint laptop-only-block" id="mic-hint">The bar moves with the sound the assistant hears, after cleaning. "voice" shows when the voice detector hears speech.</p>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="set-noise_suppression" class="laptop-only"><span></span>Noise suppression</label>
+          </div>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="set-auto_gain" class="laptop-only"><span></span>Automatic gain (helps a quiet or far-away voice)</label>
+          </div>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="set-echo_cancellation" class="laptop-only"><span></span>Echo cancellation</label>
+          </div>
         </article>
 
         <article class="card">
@@ -289,10 +320,7 @@
           <div class="row">
             <label class="switch"><input type="checkbox" id="set-barge_in" class="laptop-only"><span></span>Stop talking when I start to speak</label>
           </div>
-          <div class="row">
-            <label class="switch"><input type="checkbox" id="set-echo_cancellation" class="laptop-only"><span></span>Echo cancellation</label>
-          </div>
-          <p class="hint" id="barge-hint">Echo cancellation removes the assistant's own voice from the microphone, so only your voice can interrupt it. "Stop", "quiet", "chup", "bas" and "ruk jao" also stop a reply.</p>
+          <p class="hint" id="barge-hint">Echo cancellation (in the Microphone card) removes the assistant's own voice from the microphone, so only your voice can interrupt it. "Stop", "quiet", "chup", "bas" and "ruk jao" also stop a reply.</p>
           <p class="hint">After the wake phrase, the assistant waits for you to start. A short pause while you think does not end the command. After its reply it keeps listening, so a follow-up needs no wake phrase.</p>
         </article>
 

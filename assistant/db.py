@@ -51,6 +51,10 @@ class Database:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(SCHEMA)
+            # Columns added after version 1 (older databases do not have them).
+            columns = {row[1] for row in self._conn.execute("PRAGMA table_info(turns)")}
+            if "meta" not in columns:
+                self._conn.execute("ALTER TABLE turns ADD COLUMN meta TEXT")
             self._conn.commit()
 
     def execute(self, sql: str, params: tuple = ()) -> int:

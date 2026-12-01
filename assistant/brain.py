@@ -62,8 +62,10 @@ class Brain:
                 reply = self._think(text, source, lang, on_text, on_reset)
             reply.lang = language.voice_lang(reply.text) if reply.text else lang
             memory = self.core.memory
-            memory.add_turn("user", text, device=source.device)
-            memory.add_turn("assistant", reply.text, reply.provider, source.device)
+            memory.add_turn("user", text, device=source.device,
+                            meta={"stt": source.heard} if source.heard else None)
+            reply.turn_id = memory.add_turn("assistant", reply.text, reply.provider,
+                                            source.device)
             return reply
 
     def confirm(self, yes: bool, source: Source | None = None,
