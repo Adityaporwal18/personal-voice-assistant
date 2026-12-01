@@ -9,7 +9,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from .. import prompts
+from .. import language, prompts
 from ..actions.registry import ActionError
 from ..providers.router import NoProviderError
 from ..types import Source
@@ -22,6 +22,18 @@ MODES = {
     "identify": "Say what the main object in this picture is, and one useful thing about it.",
     "screen": ("This is a picture of the user's laptop screen. Explain what is on it. If "
                "there is an error message, say what it means and what to do about it."),
+}
+
+# The language of the answer is stated in the request, so it does not depend
+# on the language of the question (which is often missing).
+LANGUAGE_LINES = {
+    "en": "Answer in English.",
+    "hi": ("Answer in everyday Hindi written in Devanagari script. Names and English terms "
+           "can stay in English letters."),
+}
+NOTHING_SEEN = {
+    "en": "I could not make out anything in that picture.",
+    "hi": "इस तस्वीर में मुझे कुछ साफ़ नहीं दिखा।",
 }
 
 MAX_SIDE = 1568      # larger pictures are shrunk; this is plenty for reading text
@@ -47,15 +59,31 @@ def encode_jpeg(image: np.ndarray) -> bytes:
     return encoded.tobytes()
 
 
+def answer_lang(core, question: str, device: str) -> str:
+    """Which language a camera or screen answer should be in: "en" or "hi".
+
+    The switch on the Camera screen wins. On "auto" the answer follows the
+    question if there is one, and otherwise the user's last command.
+    """
+    choice = str(core.settings.get("camera_language"))
+    if choice in ("en", "hi"):
+        return choice
+    if question.strip():
+        return language.detect(question)
+    return core.reply_lang(device)
+
+
 def ask_about_image(core, jpeg: bytes, question: str, mode: str, source: Source,
-                    on_text=None) -> str:
+                    on_text=None, lang: str | None = None) -> str:
     """Send one picture and a question to the AI. Returns the spoken answer."""
+    lang = lang or answer_lang(core, question, source.device)
     task = MODES[mode]
     if question:
         task += f"\n\nThe user asked: {question}"
+    task += "\n\n" + LANGUAGE_LINES[lang]
     try:
         answer = core.router.describe_image(prompts.VISION_SYSTEM, task, jpeg, on_text)
     except NoProviderError as exc:
         raise ActionError("No AI service that can look at pictures is available right "
                           "now.") from exc
-    return answer or "I could not make out anything in that picture."
+    return answer or NOTHING_SEEN[lang]

@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 
-from .. import __version__, prompts
+from .. import __version__, language, prompts
 from ..actions.registry import REGISTRY
 from ..config import data_dir, env, phone_port
 from ..providers import is_online
@@ -37,7 +37,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 # Settings a paired phone may change. Everything else needs the laptop.
 PHONE_SETTINGS = {"ai_mode", "private_mode", "accent", "language", "voice_en", "voice_hi",
-                  "voice_speed", "home_city", "extra_words"}
+                  "voice_speed", "home_city", "extra_words", "camera_language"}
 PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "tailscale-user-login")
 MAX_UPLOAD = 12 * 1024 * 1024
 VOICE_SAMPLES_NEEDED = 5
@@ -265,7 +265,7 @@ def create_app(core, runtime=None) -> FastAPI:
 
     def handle_vision(who: Client, data: bytes, question: str, mode: str) -> dict:
         from ..actions.registry import ActionError
-        from ..vision import MODES, ask_about_image, prepare_image
+        from ..vision import MODES, answer_lang, ask_about_image, prepare_image
 
         if mode not in MODES:
             raise HTTPException(400, "Unknown camera mode.")
@@ -282,12 +282,17 @@ def create_app(core, runtime=None) -> FastAPI:
             speech = SpeechQueue(responder.speaker, play)
         action_name = {"describe": "camera_describe", "read": "camera_read_text",
                        "identify": "camera_identify"}.get(mode, "screen_explain")
+        lang = answer_lang(core, question, who.device)
+        if question.strip():
+            core.last_lang[who.device] = language.detect(question)
         core.set_state("thinking", who.device)
         try:
-            answer = ask_about_image(core, jpeg, question, mode, source)
+            answer = ask_about_image(core, jpeg, question, mode, source, lang=lang)
             if speech:
-                for sentence in answer.replace("।", "। ").split(". "):
-                    speech.say(sentence)
+                # The voice follows the letters: a Devanagari answer gets the Hindi voice.
+                splitter = language.SentenceSplitter(speech.say)
+                splitter.feed(answer)
+                splitter.flush()
         except ActionError as exc:
             core.log.add(action_name, {"question": question}, "failed", str(exc),
                          device=who.device)
@@ -301,7 +306,7 @@ def create_app(core, runtime=None) -> FastAPI:
                      provider, who.device)
         core.memory.add_turn("user", question or f"(photo: {mode})", device=who.device)
         core.memory.add_turn("assistant", answer, provider, who.device)
-        return {"text": answer, "provider": provider}
+        return {"text": answer, "provider": provider, "lang": lang}
 
     # --- activity, settings, actions --------------------------------------------------------
 

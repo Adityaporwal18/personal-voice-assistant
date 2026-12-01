@@ -452,6 +452,7 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
   font-size: 1.02rem;
 }
 .camera-modes { display: flex; gap: 8px; justify-content: center; margin: 14px 0; flex-wrap: wrap; }
+.camera-language { display: flex; gap: 10px; align-items: center; justify-content: center; margin: 0 0 14px; color: var(--muted); font-size: 0.86rem; }
 #camera-form { margin: 0 auto; border-radius: 12px; }
 
 /* --- security and settings --------------------------------------------------------------- */

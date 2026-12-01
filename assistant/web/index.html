@@ -105,6 +105,12 @@
         <button class="chip-btn" data-mode="read">Read text</button>
         <button class="chip-btn" data-mode="identify">What is this?</button>
       </div>
+      <div class="camera-language">
+        <span id="camera-language-label">Answer in</span>
+        <span class="segmented" data-setting="camera_language" role="group" aria-labelledby="camera-language-label">
+          <button type="button" data-value="auto" title="Follows the language of your last command">Auto</button><button type="button" data-value="en">English</button><button type="button" data-value="hi">Hindi</button>
+        </span>
+      </div>
       <form class="command-bar" id="camera-form" autocomplete="off">
         <input id="camera-question" type="text" placeholder="Ask about what the camera sees (optional)" aria-label="Question about the picture">
         <button type="button" class="btn" id="camera-again" hidden>Again</button>

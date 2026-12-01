@@ -533,6 +533,7 @@ function showScreen(name) {
   document.querySelectorAll(".screen").forEach((el) => el.classList.toggle("active", el.id === `screen-${name}`));
   document.querySelectorAll(".nav-btn").forEach((el) => el.classList.toggle("active", el.dataset.screen === name));
   if (name !== "camera") stopCamera();
+  if (name === "camera") loadCamera();
   if (name === "activity") loadActivity();
   if (name === "security") loadSecurity();
   if (name === "settings") loadSettings();
@@ -627,6 +628,22 @@ function resetCameraShot() {
   $("camera-capture").disabled = false;
 }
 
+// Mark the chosen button in every "segmented" switch on the page.
+function markSegments(settings) {
+  document.querySelectorAll(".segmented").forEach((group) => {
+    group.querySelectorAll("button").forEach((button) => {
+      button.classList.toggle("active", button.dataset.value === settings[group.dataset.setting]);
+    });
+  });
+}
+
+async function loadCamera() {
+  const data = await run(() => api("/api/settings"));
+  if (!data) return;
+  store.settings = data.settings;
+  markSegments(data.settings);
+}
+
 function setCameraMode(mode) {
   store.cameraMode = mode;
   document.querySelectorAll("#camera-modes .chip-btn").forEach((el) => el.classList.toggle("active", el.dataset.mode === mode));
@@ -658,6 +675,7 @@ async function askAboutPhoto(blob) {
   form.append("mode", store.cameraMode);
   const result = await run(() => api("/api/vision", { method: "POST", body: form }));
   answer.textContent = result ? result.text : "I could not look at that photo.";
+  answer.lang = result?.lang || "en";
   $("camera-again").hidden = false;
   $("camera-capture").disabled = false;
 }
@@ -878,11 +896,7 @@ async function loadSettings() {
       $(`set-${key}`).innerHTML = data.choices[key].map((voice) => (
         `<option value="${esc(voice)}" ${voice === settings[key] ? "selected" : ""}>${esc(voiceLabel(voice))}</option>`)).join("");
     }
-    document.querySelectorAll(".segmented").forEach((group) => {
-      group.querySelectorAll("button").forEach((button) => {
-        button.classList.toggle("active", button.dataset.value === settings[group.dataset.setting]);
-      });
-    });
+    markSegments(settings);
     $("mode-hint").textContent = MODE_HINTS[settings.ai_mode];
     nameHint(info.parts?.wake_unknown_words || []);
 

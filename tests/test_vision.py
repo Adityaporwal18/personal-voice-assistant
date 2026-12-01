@@ -140,7 +140,8 @@ def test_camera_screen_upload(data_dir):
     reply = client.post("/api/vision", data={"question": "what does it say", "mode": "read"},
                         files={"image": ("photo.jpg", picture(), "image/jpeg")})
     assert reply.status_code == 200
-    assert reply.json() == {"text": "A page that says HELLO.", "provider": "claude"}
+    assert reply.json() == {"text": "A page that says HELLO.", "provider": "claude",
+                            "lang": "en"}
     assert core.log.recent()[0]["action"] == "camera_read_text"
     assert [t["role"] for t in core.memory.recent_turns()] == ["user", "assistant"]
 
@@ -165,3 +166,95 @@ def test_phone_can_use_the_camera_screen(data_dir):
     reply = phone.post("/api/vision", data={"mode": "identify"},
                        files={"image": ("photo.jpg", picture(), "image/jpeg")})
     assert reply.json()["text"] == "A plant." and core.camera.shots == 0
+
+
+# --- the language of the answer --------------------------------------------------
+
+def asked(providers, name="claude") -> str:
+    """The request text the picture was sent with."""
+    return providers[name].log[-1][2]
+
+
+def test_camera_answer_follows_the_language_of_the_question(data_dir):
+    core, providers = seeing_core(data_dir, "auto", None)
+    laptop = browser(core)
+    upload = {"image": ("photo.jpg", picture(), "image/jpeg")}
+    reply = laptop.post("/api/vision", files=upload,
+                        data={"question": "Yeh kya hai?", "mode": "identify"})
+    assert reply.json()["lang"] == "hi" and "Devanagari" in asked(providers)
+    reply = laptop.post("/api/vision", files=upload,
+                        data={"question": "What is this?", "mode": "identify"})
+    assert reply.json()["lang"] == "en" and "Answer in English." in asked(providers)
+
+
+def test_camera_answer_with_no_question_follows_the_last_command(data_dir):
+    core, providers = seeing_core(data_dir, "auto", None)
+    laptop = browser(core)
+    upload = {"image": ("photo.jpg", picture(), "image/jpeg")}
+    core.brain.handle("Aaj mausam kaisa hai, batao")           # a Hinglish command
+    assert laptop.post("/api/vision", files=upload, data={"mode": "describe"}).json()["lang"] == "hi"
+    assert "Devanagari" in asked(providers)
+    core.brain.handle("What time is it?")                       # then an English one
+    assert laptop.post("/api/vision", files=upload, data={"mode": "describe"}).json()["lang"] == "en"
+
+
+def test_last_command_language_survives_a_restart(data_dir):
+    core, _ = seeing_core(data_dir, "auto", None)
+    core.brain.handle("मौसम कैसा है?")
+    core.last_lang.clear()                                      # as after a restart
+    assert core.reply_lang("laptop") == "hi"
+    assert core.reply_lang("some-new-phone") == "en"
+
+
+def test_camera_language_switch_wins_and_is_remembered(data_dir):
+    core, providers = seeing_core(data_dir, "free", None)
+    laptop = browser(core)
+    upload = {"image": ("photo.jpg", picture(), "image/jpeg")}
+    assert laptop.put("/api/settings", json={"camera_language": "hi"}).status_code == 200
+    reply = laptop.post("/api/vision", files=upload,
+                        data={"question": "What is this?", "mode": "identify"})
+    assert reply.json()["lang"] == "hi" and "Devanagari" in asked(providers, "gemini")
+    assert laptop.get("/api/settings").json()["settings"]["camera_language"] == "hi"
+    # A paired phone may change it too.
+    phone, _ = pair_phone(core)
+    assert phone.put("/api/settings", json={"camera_language": "en"}).status_code == 200
+    assert laptop.put("/api/settings", json={"camera_language": "fr"}).status_code == 400
+
+
+def test_spoken_camera_command_answers_in_the_language_of_the_command(data_dir):
+    core, providers = seeing_core(data_dir, "auto", call("camera_describe"),
+                                  answer="यह एक नीला मग है।")
+    reply = core.brain.handle("Camera se dekho yeh kya hai")
+    assert "Devanagari" in asked(providers) and reply.lang == "hi"
+    core2, providers2 = seeing_core(data_dir, "auto", call("camera_describe"))
+    core2.brain.handle("Look through the camera")
+    assert "Answer in English." in asked(providers2)
+
+
+def test_camera_answer_is_spoken_with_the_matching_voice(data_dir):
+    """A Hindi answer reaches the speaker as Devanagari, which selects the Hindi voice."""
+    from assistant import language
+    from assistant.audio.respond import Responder
+
+    class Speaker:
+        said = []
+        def synth(self, text):
+            self.said.append(text)
+            return np.ones(10, dtype=np.float32), 24000
+
+    class Runtime:
+        loop = None
+        transcriber = None
+        def __init__(self, core):
+            self.responder = Responder(core, Speaker())
+        def laptop_play(self):
+            return lambda samples, rate: None
+        def status(self):
+            return {"loading": False}
+
+    core, _ = seeing_core(data_dir, "auto", None, answer="यह एक नीला मग है। इसमें चाय है।")
+    laptop = browser(core, app=create_app(core, Runtime(core)))
+    upload = {"image": ("photo.jpg", picture(), "image/jpeg")}
+    laptop.post("/api/vision", files=upload, data={"question": "यह क्या है?", "mode": "identify"})
+    assert Speaker.said == ["यह एक नीला मग है।", "इसमें चाय है।"]
+    assert all(language.voice_lang(sentence) == "hi" for sentence in Speaker.said)

@@ -37,6 +37,8 @@ DEFAULTS: dict[str, object] = {
     "home_city": "",
     # Words the speech model should expect: names, apps, places.
     "extra_words": "",
+    # Language of camera and screen answers: auto follows the last command.
+    "camera_language": "auto",
     # Look of the app: cyan or amber.
     "accent": "cyan",
     # Let phones on the same Wi-Fi or Tailscale connect.
@@ -49,6 +51,7 @@ DEFAULTS: dict[str, object] = {
 
 CHOICES: dict[str, set] = {
     "language": {"auto", "en", "hi"},
+    "camera_language": {"auto", "en", "hi"},
     "ai_mode": {"auto", "paid", "free", "offline"},
     "accent": {"cyan", "amber"},
     "voice_en": {"af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george"},

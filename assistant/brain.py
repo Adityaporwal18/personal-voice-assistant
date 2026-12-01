@@ -50,6 +50,7 @@ class Brain:
             return Reply()
         with self._lock:
             lang = language.detect(text)
+            self.core.last_lang[source.device] = lang
             reply = self._answer_pending(text, source, lang, on_text, on_reset)
             if reply is None:
                 reply = self._mode_switch(text, source, on_text)

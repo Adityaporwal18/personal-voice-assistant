@@ -57,6 +57,20 @@ class Core:
         # What the assistant is doing now: idle, listening, thinking or speaking.
         self.state = "idle"
 
+        # Language of the last command from each device ("en" or "hi").
+        self.last_lang: dict[str, str] = {}
+
+    def reply_lang(self, device: str = "laptop") -> str:
+        """The language to answer in: the language of the last command."""
+        if device not in self.last_lang:
+            # After a restart, look at the last thing this device said.
+            from . import language
+
+            said = [t for t in self.memory.recent_turns(20)
+                    if t["role"] == "user" and t["device"] == device]
+            self.last_lang[device] = language.detect(said[-1]["text"]) if said else "en"
+        return self.last_lang[device]
+
     def set_state(self, state: str, device: str = "laptop") -> None:
         if state != self.state:
             self.state = state
