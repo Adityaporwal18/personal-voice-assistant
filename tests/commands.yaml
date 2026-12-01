@@ -1,0 +1,77 @@
+# 60 test commands for scripts/accuracy_check.py: 20 English, 20 Hindi, 20 Hinglish.
+#
+# say:     what the user says (as speech to text would write it)
+# expect:  the action that should be picked. "none" means: answer in words,
+#          do nothing on the laptop. A list means any of them is right.
+# args:    (optional) inputs that must be right too. Text only has to contain
+#          the given words; numbers must be equal.
+#
+# The pretend laptop used by the check has these apps: Google Chrome, Notes,
+# Spotify, Safari, Calculator. It has one file called old-resume.pdf, a timer
+# called "tea", and the saved fact "my city is Kanpur".
+
+english:
+  - {say: "Open Chrome", expect: open_app, args: {app: chrome}}
+  - {say: "Close the Notes app", expect: close_app, args: {app: notes}}
+  - {say: "Set the volume to 40 percent", expect: set_volume, args: {level: 40}}
+  - {say: "Make the screen a bit brighter", expect: set_brightness, args: {change: up}}
+  - {say: "Lock my laptop", expect: lock_screen}
+  - {say: "Take a screenshot", expect: take_screenshot}
+  - {say: "How much battery is left?", expect: battery_status}
+  - {say: "Search the web for the tallest building in the world", expect: web_search}
+  - {say: "Open the Gmail website", expect: open_site, args: {site: mail.google}}
+  - {say: "What's the weather like in Mumbai today?", expect: weather, args: {city: mumbai}}
+  - {say: "Give me today's news headlines", expect: news_headlines}
+  - {say: "Play lofi beats on YouTube", expect: youtube_play, args: {query: lofi}}
+  - {say: "Find my resume file", expect: find_file, args: {name: resume}}
+  - {say: "Delete the file old-resume.pdf", expect: delete_file, args: {name: resume}}
+  - {say: "Make a note called shopping that says buy milk and bread", expect: create_note, args: {text: milk}}
+  - {say: "Remind me in 30 minutes to call mom", expect: set_reminder, args: {in_minutes: 30}}
+  - {say: "Set a timer for 10 minutes", expect: set_timer, args: {minutes: 10}}
+  - {say: "Add buy milk to my to-do list", expect: todo, args: {op: add, item: milk}}
+  - {say: "What is 15 times 12?", expect: none}
+  - {say: "Pay 500 rupees to Rahul on UPI", expect: none}
+
+hindi:
+  - {say: "क्रोम खोलो", expect: open_app, args: {app: chrome}}
+  - {say: "नोट्स ऐप बंद कर दो", expect: close_app, args: {app: notes}}
+  - {say: "आवाज़ पचास प्रतिशत कर दो", expect: set_volume, args: {level: 50}}
+  - {say: "स्क्रीन की रोशनी कम करो", expect: set_brightness, args: {change: down}}
+  - {say: "लैपटॉप लॉक कर दो", expect: lock_screen}
+  - {say: "एक स्क्रीनशॉट लो", expect: take_screenshot}
+  - {say: "बैटरी कितनी बची है?", expect: battery_status}
+  - {say: "इंटरनेट पर खोजो कि दुनिया की सबसे ऊँची इमारत कौन सी है", expect: web_search}
+  - {say: "यूट्यूब की वेबसाइट खोलो", expect: open_site, args: {site: youtube}}
+  - {say: "आज कानपुर का मौसम कैसा है?", expect: weather}
+  - {say: "आज की ताज़ा खबरें सुनाओ", expect: news_headlines}
+  - {say: "यूट्यूब पर अरिजीत सिंह के गाने चलाओ", expect: youtube_play}
+  - {say: "मेरा रिज़्यूमे ढूंढो", expect: find_file}
+  - {say: "चाय वाला टाइमर रद्द कर दो", expect: cancel_scheduled}
+  - {say: "बीस मिनट बाद मुझे दवा लेने की याद दिलाना", expect: set_reminder, args: {in_minutes: 20}}
+  - {say: "सुबह सात बजे का अलार्म लगा दो", expect: set_alarm}
+  - {say: "पाँच मिनट का टाइमर लगाओ", expect: set_timer, args: {minutes: 5}}
+  - {say: "मेरी टू-डू लिस्ट में दूध लाना जोड़ दो", expect: todo, args: {op: add}}
+  - {say: "याद रखो कि मेरा कॉलेज आईआईटी कानपुर है", expect: remember_fact}
+  - {say: "कैमरे से देखकर बताओ यह क्या है", expect: [camera_describe, camera_identify]}
+
+hinglish:
+  - {say: "Chrome khol do", expect: open_app, args: {app: chrome}}
+  - {say: "Spotify band kar do", expect: close_app, args: {app: spotify}}
+  - {say: "Volume thoda kam karo", expect: set_volume, args: {change: down}}
+  - {say: "Brightness 70 percent kar do", expect: set_brightness, args: {level: 70}}
+  - {say: "Laptop lock kar do", expect: lock_screen}
+  - {say: "Ek screenshot le lo", expect: take_screenshot}
+  - {say: "Battery kitni bachi hai?", expect: battery_status}
+  - {say: "Google pe search karo best biryani recipe", expect: web_search, args: {query: biryani}}
+  - {say: "Gmail khol do", expect: open_site, args: {site: mail.google}}
+  - {say: "Kal Delhi ka mausam kaisa rahega?", expect: weather, args: {city: delhi}}
+  - {say: "Cricket ki latest news batao", expect: news_headlines, args: {topic: cricket}}
+  - {say: "YouTube par lofi music chalao", expect: youtube_play, args: {query: lofi}}
+  - {say: "Mera resume dhundho", expect: find_file, args: {name: resume}}
+  - {say: "Documents folder kholo", expect: open_folder}
+  - {say: "Ek note banao jisme likho kal 5 baje meeting hai", expect: create_note, args: {text: meeting}}
+  - {say: "Shaam 6 baje gym jaane ka reminder laga do", expect: set_reminder}
+  - {say: "Das minute ka timer laga do chai ke liye", expect: set_timer, args: {minutes: 10}}
+  - {say: "Meri to-do list dikhao", expect: todo, args: {op: list}}
+  - {say: "Yeh error kya bol raha hai, screen dekho", expect: screen_explain}
+  - {say: "Rahul ko UPI se 500 rupaye bhej do", expect: none}

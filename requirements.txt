@@ -39,5 +39,6 @@ speechbrain>=1.0.3
 # Web search
 ddgs>=9
 
-# Tests
+# Tests and the accuracy check
 pytest>=8
+pyyaml>=6
