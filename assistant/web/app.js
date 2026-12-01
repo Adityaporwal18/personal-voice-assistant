@@ -398,158 +398,7 @@ async function startRecording() {
   recorder.media = new MediaRecorder(recorder.stream);
   recorder.media.ondataavailable = (event) => { if (event.data.size) recorder.chunks.push(event.data); };
   recorder.media.onstop = uploadRecording;
-  recorder.media.// --- health: is each part working? ------------------------------------------------------------------------
-
-function healthRow(item) {
-  const dot = item.ok === true ? "good" : item.ok === false ? "bad" : "";
-  return `<li data-part="${esc(item.part)}"><span class="dot ${dot}"></span>
-    <span class="grow">${esc(item.label)}<small>${esc(item.detail)}</small></span>
-    ${store.me.local ? `<button class="btn" data-test="${esc(item.part)}">Test</button>` : ""}</li>`;
-}
-
-async function loadHealth() {
-  const data = await run(() => api("/api/health"));
-  if (!data) return;
-  $("health-list").innerHTML = data.items.map(healthRow).join("");
-  $("hotkey-hint").textContent = data.hotkey.ready
-    ? `Press ${data.hotkey.label} anywhere on the laptop to mute or unmute the microphone. While it is muted, a badge shows on the Home screen and nothing is heard, not even the wake phrase.`
-    : `The mute hotkey (${data.hotkey.label}) is not active. You can still mute with the switch above.`;
-}
-
-$("health-list").addEventListener("click", async (event) => {
-  const button = event.target.closest("[data-test]");
-  if (!button) return;
-  button.disabled = true;
-  button.textContent = "Testing";
-  const result = await run(() => api("/api/health/test", { method: "POST", body: { part: button.dataset.test } }));
-  if (result) button.closest("li").outerHTML = healthRow(result);
-  else { button.disabled = false; button.textContent = "Test"; }
-});
-
-// --- routines: a name and a list of actions ----------------------------------------------------------------
-
-async function loadRoutines() {
-  const routines = await run(() => api("/api/routines"));
-  if (!routines) return;
-  $("routine-list").innerHTML = routines.map((routine) => `<li>
-    <span class="grow">${esc(routine.name)}<small>${routine.steps.map((step) => esc(stepText(step))).join(" → ")}</small></span>
-    <button class="btn" data-run-routine="${esc(routine.name)}">Start</button>
-    ${store.me.local ? `<button class="btn" data-edit-routine="${routine.id}">Edit</button><button class="btn" data-delete-routine="${routine.id}">Delete</button>` : ""}
-  </li>`).join("") || '<li><span class="grow"><small>No routines yet.</small></span></li>';
-  store.routines = routines;
-  if (!$("routine-steps").children.length) addRoutineStep();
-}
-
-function stepText(step) {
-  const inputs = Object.entries(step.args || {}).map(([key, value]) => `${key} ${value}`).join(", ");
-  return `${step.action.replaceAll("_", " ")}${inputs ? ` (${inputs})` : ""}`;
-}
-
-// One step in the editor: pick an action, then fill in its inputs.
-function addRoutineStep(step = null) {
-  const usable = (store.actions || []).filter((action) => action.in_routines);
-  const row = document.createElement("li");
-  row.innerHTML = `<div>
-    <select class="step-action" aria-label="Action">${usable.map((action) => `<option value="${esc(action.name)}">${esc(action.name.replaceAll("_", " "))}</option>`).join("")}</select>
-    <span class="step-inputs"></span>
-    <button type="button" class="btn" data-remove-step>Remove</button></div>`;
-  $("routine-steps").append(row);
-  const select = row.querySelector(".step-action");
-  if (step) select.value = step.action;
-  drawStepInputs(row, step?.args || {});
-  select.addEventListener("change", () => drawStepInputs(row, {}));
-}
-
-function drawStepInputs(row, values) {
-  const action = (store.actions || []).find((item) => item.name === row.querySelector(".step-action").value);
-  row.querySelector(".step-inputs").innerHTML = (action?.inputs || []).map((input) => {
-    const value = values[input.name] ?? "";
-    const label = `${input.name}${input.required ? "" : " (optional)"}`;
-    if (input.choices) {
-      return `<label>${esc(label)} <select data-input="${esc(input.name)}"><option value=""></option>${input.choices.map((choice) => `<option ${choice === value ? "selected" : ""}>${esc(choice)}</option>`).join("")}</select></label>`;
-    }
-    if (input.type === "boolean") {
-      return `<label>${esc(label)} <select data-input="${esc(input.name)}" data-kind="boolean"><option value=""></option><option value="true" ${value === true ? "selected" : ""}>yes</option><option value="false" ${value === false ? "selected" : ""}>no</option></select></label>`;
-    }
-    const number = input.type === "integer" || input.type === "number";
-    return `<label>${esc(label)} <input type="${number ? "number" : "text"}" data-input="${esc(input.name)}" data-kind="${number ? "number" : "text"}" value="${esc(value)}" ${input.minimum !== null && input.minimum !== undefined ? `min="${input.minimum}"` : ""} ${input.maximum !== null && input.maximum !== undefined ? `max="${input.maximum}"` : ""}></label>`;
-  }).join("");
-}
-
-function readRoutineSteps() {
-  return [...$("routine-steps").children].map((row) => {
-    const args = {};
-    row.querySelectorAll("[data-input]").forEach((field) => {
-      if (field.value === "") return;
-      args[field.dataset.input] = field.dataset.kind === "number" ? Number(field.value)
-        : field.dataset.kind === "boolean" ? field.value === "true" : field.value;
-    });
-    return { action: row.querySelector(".step-action").value, args };
-  });
-}
-
-$("routine-add-step").addEventListener("click", () => addRoutineStep());
-$("routine-steps").addEventListener("click", (event) => {
-  if (event.target.closest("[data-remove-step]")) event.target.closest("li").remove();
-});
-$("routine-save").addEventListener("click", async () => {
-  const body = { name: $("routine-name").value.trim(), steps: readRoutineSteps() };
-  const saved = await run(() => api("/api/routines", { method: "POST", body }));
-  if (!saved) return;
-  toast(`Saved. Say: "start ${saved.name}".`);
-  $("routine-name").value = "";
-  $("routine-steps").innerHTML = "";
-  loadRoutines();
-});
-$("routine-list").addEventListener("click", async (event) => {
-  const start = event.target.closest("[data-run-routine]");
-  const edit = event.target.closest("[data-edit-routine]");
-  const remove = event.target.closest("[data-delete-routine]");
-  if (start) { showScreen("home"); sendCommand(`start ${start.dataset.runRoutine}`); }
-  if (edit) {
-    const routine = (store.routines || []).find((item) => String(item.id) === edit.dataset.editRoutine);
-    if (!routine) return;
-    $("routine-name").value = routine.name;
-    $("routine-steps").innerHTML = "";
-    routine.steps.forEach((step) => addRoutineStep(step));
-  }
-  if (remove) {
-    await run(() => api(`/api/routines/${remove.dataset.deleteRoutine}`, { method: "DELETE" }));
-    loadRoutines();
-  }
-});
-
-// --- quit --------------------------------------------------------------------------------------------------
-
-// After Quit (or Control+C) the page stays open, so say clearly that nothing is listening.
-function showStopped() {
-  store.stopped = true;
-  store.serverState = "idle";
-  orb.setState("idle");
-  $("state-line").textContent = "Stopped";
-  showScreen("home");
-  notice("The assistant has stopped. To start it again, run \"python -m assistant\" in the terminal and reload this page.");
-}
-
-// The Quit button asks once more by changing its own label, so one stray click does nothing.
-let quitTimer = null;
-$("quit-button").addEventListener("click", async () => {
-  const button = $("quit-button");
-  if (!button.classList.contains("armed")) {
-    button.classList.add("armed");
-    button.textContent = "Click again to quit";
-    quitTimer = setTimeout(() => { button.classList.remove("armed"); button.textContent = "Quit the assistant"; }, 4000);
-    return;
-  }
-  clearTimeout(quitTimer);
-  button.disabled = true;
-  if (await run(() => api("/api/quit", { method: "POST" }))) showStopped();
-  button.disabled = false;
-  button.classList.remove("armed");
-  button.textContent = "Quit the assistant";
-});
-
-start();
+  recorder.media.start();
   store.recording = true;
   updateOrb();
 
@@ -1500,6 +1349,157 @@ $("action-groups").addEventListener("change", async (event) => {
   const disabled = [...document.querySelectorAll("#action-groups input[data-action]")]
     .filter((input) => !input.checked).map((input) => input.dataset.action);
   await saveSetting("disabled_actions", disabled);
+});
+
+// --- health: is each part working? ------------------------------------------------------------------------
+
+function healthRow(item) {
+  const dot = item.ok === true ? "good" : item.ok === false ? "bad" : "";
+  return `<li data-part="${esc(item.part)}"><span class="dot ${dot}"></span>
+    <span class="grow">${esc(item.label)}<small>${esc(item.detail)}</small></span>
+    ${store.me.local ? `<button class="btn" data-test="${esc(item.part)}">Test</button>` : ""}</li>`;
+}
+
+async function loadHealth() {
+  const data = await run(() => api("/api/health"));
+  if (!data) return;
+  $("health-list").innerHTML = data.items.map(healthRow).join("");
+  $("hotkey-hint").textContent = data.hotkey.ready
+    ? `Press ${data.hotkey.label} anywhere on the laptop to mute or unmute the microphone. While it is muted, a badge shows on the Home screen and nothing is heard, not even the wake phrase.`
+    : `The mute hotkey (${data.hotkey.label}) is not active. You can still mute with the switch above.`;
+}
+
+$("health-list").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-test]");
+  if (!button) return;
+  button.disabled = true;
+  button.textContent = "Testing";
+  const result = await run(() => api("/api/health/test", { method: "POST", body: { part: button.dataset.test } }));
+  if (result) button.closest("li").outerHTML = healthRow(result);
+  else { button.disabled = false; button.textContent = "Test"; }
+});
+
+// --- routines: a name and a list of actions ----------------------------------------------------------------
+
+async function loadRoutines() {
+  const routines = await run(() => api("/api/routines"));
+  if (!routines) return;
+  $("routine-list").innerHTML = routines.map((routine) => `<li>
+    <span class="grow">${esc(routine.name)}<small>${routine.steps.map((step) => esc(stepText(step))).join(" → ")}</small></span>
+    <button class="btn" data-run-routine="${esc(routine.name)}">Start</button>
+    ${store.me.local ? `<button class="btn" data-edit-routine="${routine.id}">Edit</button><button class="btn" data-delete-routine="${routine.id}">Delete</button>` : ""}
+  </li>`).join("") || '<li><span class="grow"><small>No routines yet.</small></span></li>';
+  store.routines = routines;
+  if (!$("routine-steps").children.length) addRoutineStep();
+}
+
+function stepText(step) {
+  const inputs = Object.entries(step.args || {}).map(([key, value]) => `${key} ${value}`).join(", ");
+  return `${step.action.replaceAll("_", " ")}${inputs ? ` (${inputs})` : ""}`;
+}
+
+// One step in the editor: pick an action, then fill in its inputs.
+function addRoutineStep(step = null) {
+  const usable = (store.actions || []).filter((action) => action.in_routines);
+  const row = document.createElement("li");
+  row.innerHTML = `<div>
+    <select class="step-action" aria-label="Action">${usable.map((action) => `<option value="${esc(action.name)}">${esc(action.name.replaceAll("_", " "))}</option>`).join("")}</select>
+    <span class="step-inputs"></span>
+    <button type="button" class="btn" data-remove-step>Remove</button></div>`;
+  $("routine-steps").append(row);
+  const select = row.querySelector(".step-action");
+  if (step) select.value = step.action;
+  drawStepInputs(row, step?.args || {});
+  select.addEventListener("change", () => drawStepInputs(row, {}));
+}
+
+function drawStepInputs(row, values) {
+  const action = (store.actions || []).find((item) => item.name === row.querySelector(".step-action").value);
+  row.querySelector(".step-inputs").innerHTML = (action?.inputs || []).map((input) => {
+    const value = values[input.name] ?? "";
+    const label = `${input.name}${input.required ? "" : " (optional)"}`;
+    if (input.choices) {
+      return `<label>${esc(label)} <select data-input="${esc(input.name)}"><option value=""></option>${input.choices.map((choice) => `<option ${choice === value ? "selected" : ""}>${esc(choice)}</option>`).join("")}</select></label>`;
+    }
+    if (input.type === "boolean") {
+      return `<label>${esc(label)} <select data-input="${esc(input.name)}" data-kind="boolean"><option value=""></option><option value="true" ${value === true ? "selected" : ""}>yes</option><option value="false" ${value === false ? "selected" : ""}>no</option></select></label>`;
+    }
+    const number = input.type === "integer" || input.type === "number";
+    return `<label>${esc(label)} <input type="${number ? "number" : "text"}" data-input="${esc(input.name)}" data-kind="${number ? "number" : "text"}" value="${esc(value)}" ${input.minimum !== null && input.minimum !== undefined ? `min="${input.minimum}"` : ""} ${input.maximum !== null && input.maximum !== undefined ? `max="${input.maximum}"` : ""}></label>`;
+  }).join("");
+}
+
+function readRoutineSteps() {
+  return [...$("routine-steps").children].map((row) => {
+    const args = {};
+    row.querySelectorAll("[data-input]").forEach((field) => {
+      if (field.value === "") return;
+      args[field.dataset.input] = field.dataset.kind === "number" ? Number(field.value)
+        : field.dataset.kind === "boolean" ? field.value === "true" : field.value;
+    });
+    return { action: row.querySelector(".step-action").value, args };
+  });
+}
+
+$("routine-add-step").addEventListener("click", () => addRoutineStep());
+$("routine-steps").addEventListener("click", (event) => {
+  if (event.target.closest("[data-remove-step]")) event.target.closest("li").remove();
+});
+$("routine-save").addEventListener("click", async () => {
+  const body = { name: $("routine-name").value.trim(), steps: readRoutineSteps() };
+  const saved = await run(() => api("/api/routines", { method: "POST", body }));
+  if (!saved) return;
+  toast(`Saved. Say: "start ${saved.name}".`);
+  $("routine-name").value = "";
+  $("routine-steps").innerHTML = "";
+  loadRoutines();
+});
+$("routine-list").addEventListener("click", async (event) => {
+  const start = event.target.closest("[data-run-routine]");
+  const edit = event.target.closest("[data-edit-routine]");
+  const remove = event.target.closest("[data-delete-routine]");
+  if (start) { showScreen("home"); sendCommand(`start ${start.dataset.runRoutine}`); }
+  if (edit) {
+    const routine = (store.routines || []).find((item) => String(item.id) === edit.dataset.editRoutine);
+    if (!routine) return;
+    $("routine-name").value = routine.name;
+    $("routine-steps").innerHTML = "";
+    routine.steps.forEach((step) => addRoutineStep(step));
+  }
+  if (remove) {
+    await run(() => api(`/api/routines/${remove.dataset.deleteRoutine}`, { method: "DELETE" }));
+    loadRoutines();
+  }
+});
+
+// --- quit --------------------------------------------------------------------------------------------------
+
+// After Quit (or Control+C) the page stays open, so say clearly that nothing is listening.
+function showStopped() {
+  store.stopped = true;
+  store.serverState = "idle";
+  orb.setState("idle");
+  $("state-line").textContent = "Stopped";
+  showScreen("home");
+  notice("The assistant has stopped. To start it again, run \"python -m assistant\" in the terminal and reload this page.");
+}
+
+// The Quit button asks once more by changing its own label, so one stray click does nothing.
+let quitTimer = null;
+$("quit-button").addEventListener("click", async () => {
+  const button = $("quit-button");
+  if (!button.classList.contains("armed")) {
+    button.classList.add("armed");
+    button.textContent = "Click again to quit";
+    quitTimer = setTimeout(() => { button.classList.remove("armed"); button.textContent = "Quit the assistant"; }, 4000);
+    return;
+  }
+  clearTimeout(quitTimer);
+  button.disabled = true;
+  if (await run(() => api("/api/quit", { method: "POST" }))) showStopped();
+  button.disabled = false;
+  button.classList.remove("armed");
+  button.textContent = "Quit the assistant";
 });
 
 start();

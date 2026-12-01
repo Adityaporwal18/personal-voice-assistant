@@ -320,3 +320,32 @@ def test_add_phone_dialog_is_in_the_page(core):
     qr = css.split(".qr {")[1].split("}")[0]
     assert "width: min(280px, 100%)" in qr and "aspect-ratio: 1" in qr
     assert "background: #ffffff" in qr and "padding: 10px" in qr
+
+
+def test_the_web_app_scripts_have_no_syntax_errors():
+    """A broken script would leave the page stuck on "Starting"."""
+    import shutil
+    import subprocess
+
+    from assistant.server.app import WEB_DIR
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    for script in sorted(WEB_DIR.glob("*.js")):
+        done = subprocess.run([node, "--check", str(script)], capture_output=True, text=True)
+        assert done.returncode == 0, f"{script.name}: {done.stderr[:300]}"
+
+
+def test_every_element_the_script_looks_up_is_in_the_page():
+    """The script finds page elements by id. A missing one stops the script when it is used."""
+    import re
+
+    from assistant.server.app import WEB_DIR
+
+    page = (WEB_DIR / "index.html").read_text()
+    script = (WEB_DIR / "app.js").read_text()
+    in_page = set(re.findall(r'id="([\w-]+)"', page))
+    wanted = set(re.findall(r'\$\("([\w-]+)"\)', script))
+    made_by_script = {"pair-link-0"}
+    assert wanted - in_page - made_by_script == set()
