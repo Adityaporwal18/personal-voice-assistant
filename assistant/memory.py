@@ -1,0 +1,62 @@
+"""Memory: the last few turns of the conversation, and facts to remember."""
+
+from __future__ import annotations
+
+import time
+
+from .db import Database
+
+
+class Memory:
+    def __init__(self, db: Database):
+        self._db = db
+
+    # --- conversation ------------------------------------------------------
+
+    def add_turn(self, role: str, text: str, provider: str = "", device: str = "") -> None:
+        if text:
+            self._db.execute(
+                "INSERT INTO turns (ts, role, text, provider, device) VALUES (?, ?, ?, ?, ?)",
+                (time.time(), role, self._db.cipher.enc(text), provider, device),
+            )
+
+    def recent_turns(self, limit: int = 50) -> list[dict]:
+        rows = self._db.query("SELECT * FROM turns ORDER BY id DESC LIMIT ?", (int(limit),))
+        for row in rows:
+            row["text"] = self._db.cipher.dec(row["text"])
+        return list(reversed(rows))
+
+    def recent_messages(self, exchanges: int) -> list[dict]:
+        """The last few exchanges in the form the AI services expect."""
+        if exchanges <= 0:
+            return []
+        # Only use turns from the last 30 minutes: older talk is a new conversation.
+        cutoff = time.time() - 30 * 60
+        turns = [t for t in self.recent_turns(exchanges * 2) if t["ts"] >= cutoff]
+        while turns and turns[0]["role"] != "user":
+            turns.pop(0)
+        return [{"role": t["role"], "content": t["text"]} for t in turns if t["text"]]
+
+    def clear_turns(self) -> None:
+        self._db.execute("DELETE FROM turns")
+
+    # --- facts ---------------------------------------------------------------
+
+    def add_fact(self, text: str) -> int:
+        return self._db.execute(
+            "INSERT INTO facts (ts, text) VALUES (?, ?)", (time.time(), self._db.cipher.enc(text)))
+
+    def facts(self) -> list[dict]:
+        rows = self._db.query("SELECT * FROM facts ORDER BY id")
+        for row in rows:
+            row["text"] = self._db.cipher.dec(row["text"])
+        return rows
+
+    def find_facts(self, words: str) -> list[dict]:
+        """Facts that contain every word given."""
+        needles = [w for w in words.lower().split() if w]
+        return [f for f in self.facts()
+                if needles and all(n in f["text"].lower() for n in needles)]
+
+    def delete_fact(self, fact_id: int) -> None:
+        self._db.execute("DELETE FROM facts WHERE id = ?", (fact_id,))

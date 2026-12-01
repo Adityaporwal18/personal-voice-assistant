@@ -23,3 +23,16 @@ One line for each choice the plan left open. The plan is `full-project.md`; sect
 
 - "Encrypted SQLite" is done by encrypting each private column (transcripts, memory, action log, voice print, face data) with one key. A fully encrypted database file needs SQLCipher, which needs a native build.
 - The storage key lives in the macOS Keychain. API keys live in `.env`, as section 11 says.
+
+## Actions and safety
+
+- "Open or close an app" is two actions (`open_app`, `close_app`), so closing can ask for confirmation by itself. With WhatsApp left out, that gives the 23 actions of section 4.
+- One extra file action, `delete_file`, moves a file to the Trash. Phase 4 of the plan tests that "delete this file" asks for confirmation, so a delete action has to exist. It only works on your own files in the home folder.
+- At most three actions are accepted from one command, and only one "yes or no" question can wait at a time.
+- The answer to a confirmation is read by code (a fixed list of yes and no words in English and Hindi), never by the AI. A question stays open for 45 seconds.
+- The spoken reply after an action is written in a second AI call that has no tools. This is how "outside text can never trigger an action" is enforced.
+- Free models read back more actions before running them: lock screen and create note also ask first when Claude did not pick the action.
+- The face or PIN check before "sensitive" actions applies to deleting (files and remembered facts). Closing an app only needs the spoken yes.
+- App names are matched against the apps really installed on the laptop, so the AI cannot pass anything else to the "open" command.
+- Notes and screenshots are saved in `data/notes` and `data/screenshots` inside the project.
+- Web search uses DuckDuckGo (`ddgs`), weather uses Open-Meteo, news uses Google News RSS. None of them needs a key.

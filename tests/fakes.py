@@ -64,6 +64,6 @@ class FakeProvider(Provider):
         return sum(1 for entry in self.log if entry[0] == kind)
 
 
-def call(name: str, **args) -> Decision:
+def call(action_name: str, /, **args) -> Decision:
     """Shortcut: a decision that asks for one action."""
-    return Decision(calls=[ToolCall(name, args)])
+    return Decision(calls=[ToolCall(action_name, args)])

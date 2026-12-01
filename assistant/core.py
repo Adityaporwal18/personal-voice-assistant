@@ -1,0 +1,57 @@
+"""The Core: one object that holds every part of the assistant.
+
+The terminal chat, the voice loop and the web server all build one Core and
+share it.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import actions  # noqa: F401  (fills the action registry)
+from . import hardware
+from .actionlog import ActionLog
+from .brain import Brain
+from .config import data_dir
+from .crypto import Cipher, load_storage_key
+from .db import Database
+from .events import EventBus
+from .memory import Memory
+from .providers import Router, default_providers, is_online
+from .safety import Gate
+from .security import Security
+from .settings import Settings
+
+
+class Core:
+    def __init__(self, providers=None, online=None, folder: Path | None = None):
+        folder = folder or data_dir()
+        self.folder = folder
+        self.cipher = Cipher(load_storage_key(folder))
+        self.db = Database(folder / "assistant.db", self.cipher)
+        self.settings = Settings(self.db)
+        self.events = EventBus()
+
+        # Detect the laptop once and pick model sizes that fit it.
+        self.hardware = hardware.detect()
+        self.recommended = hardware.recommend(self.hardware)
+
+        self.router = Router(
+            providers if providers is not None else default_providers(),
+            lambda: self.settings.effective_mode,
+            online or is_online,
+        )
+        self.log = ActionLog(self.db)
+        self.memory = Memory(self.db)
+        self.security = Security(self.db, self.settings)
+        self.gate = Gate(self)
+        self.brain = Brain(self)
+
+        # Filled in later by the parts that need hardware (camera, scheduler).
+        self.camera = None
+        self.scheduler = None
+
+    def close(self) -> None:
+        if self.scheduler:
+            self.scheduler.stop()
+        self.db.close()
