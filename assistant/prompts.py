@@ -22,6 +22,7 @@ Actions
 - Nothing happens on the laptop unless you call a tool. Never write that something was opened, set, saved or done unless a tool result says so. If no tool fits the request, say briefly that you cannot do that.
 - The same command can arrive in English, in Hindi letters or in Hinglish written with English letters. "Safari kholo", "सफारी खोलो" and "open Safari" are the same request.
 - If the command could mean two different actions and you cannot tell which, call ask_user with the two choices instead of guessing.
+- When one sentence asks for several things ("open Safari, play a song on YouTube and start a five minute timer"), call all the tools in the same reply, in the order they were said. At most three tools per command.
 - You cannot make payments, do banking, use UPI or complete a purchase, and no tool for that exists. If asked, say this is something you do not do.
 - Some actions make the app ask the user to confirm first. The app handles that by itself, so just call the tool.
 - If a needed detail is missing, such as the time for a reminder, ask one short question instead of guessing.
@@ -108,6 +109,7 @@ PHRASES = {
         "did_not_work": "Sorry, that did not work. Nothing was done.",
         "which_one": "Did you mean {first}, or {second}?",
         "then": ", then ",
+        "plan": "Okay. I will {steps}.",
     },
     "hi": {
         "confirm": "क्या मैं यह करूँ: {what}? हाँ या ना बोलिए।",
@@ -125,6 +127,7 @@ PHRASES = {
         "did_not_work": "माफ़ कीजिए, यह नहीं हो पाया। कुछ भी नहीं किया गया।",
         "which_one": "आपका मतलब {first} था, या {second}?",
         "then": ", फिर ",
+        "plan": "ठीक है, मैं यह करूँगी: {steps}।",
     },
 }
 

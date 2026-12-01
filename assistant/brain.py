@@ -350,7 +350,8 @@ class Brain:
             self._publish(outcome)
             outcomes.append(outcome)
         return self._run_steps(pending["rest"], pending["text"], source, pending["lang"],
-                               pending["provider"], on_text, on_reset, outcomes, "")
+                               pending["provider"], on_text, on_reset, outcomes,
+                               pending.get("said", ""))
 
     def _voice_switch(self, text, source, lang, on_text) -> Reply | None:
         """ "Don't talk" and "you can talk" are understood here in code.
@@ -559,12 +560,12 @@ class Brain:
             if verdict.status not in ("allow", "confirm"):
                 return None       # something is refused anyway: the normal path explains it
             steps.append({"action": verdict.action, "args": verdict.args})
-            whats.append(verdict.what)
+            whats.append(verdict.said(lang))
         if all(step["action"].changes_nothing(step["args"]) for step in steps):
             return None
         what = prompts.join_steps(lang, whats)
         self._pending = {
-            "kind": "meant", "steps": steps, "rest": [], "done": [], "what": what,
+            "kind": "meant", "steps": steps, "rest": [], "done": [], "what": what, "said": "",
             "provider": provider, "device": source.device, "text": text, "lang": lang,
             "at": time.time(), "asked_again": False,
         }
@@ -580,6 +581,12 @@ class Brain:
                    outcomes: list[Outcome], already_said: str) -> Reply:
         """Run the picked actions in order. Stop and ask at a step that needs a yes."""
         gate = self.core.gate
+        # Several steps: say the plan in one line first, then do it.
+        plan = ""
+        if len(calls) > 1 and not outcomes:
+            plan = self._plan_line(calls, lang)
+            if plan and on_text:
+                on_text(plan + " ")
         for index, call in enumerate(calls):
             call = self._reroute(call)
             verdict = gate.check(call, source, provider)
@@ -593,21 +600,47 @@ class Brain:
                 self._pending = {
                     "kind": "confirm", "steps": [{"action": verdict.action, "args": verdict.args}],
                     "rest": list(calls[index + 1:]), "done": list(outcomes),
-                    "what": verdict.what, "provider": provider, "device": source.device,
+                    "what": verdict.said(lang), "provider": provider, "device": source.device,
                     "text": text, "lang": lang, "at": time.time(), "asked_again": False,
+                    "said": already_said,
                 }
                 asked = Outcome(name, "asked", verdict.what)
                 self._publish(asked)
-                question = prompts.phrase(lang, "confirm", what=verdict.what)
+                question = prompts.phrase(lang, "confirm", what=verdict.said(lang))
                 if on_text:
                     on_text(question)
-                return Reply(text=question, provider=provider, outcomes=[*outcomes, asked],
-                             pending=self.pending())
+                return Reply(text=(plan + " " + question).strip(), provider=provider,
+                             outcomes=[*outcomes, asked], pending=self.pending())
             else:
                 outcome = gate.run(verdict.action, verdict.args, source, provider, on_text)
             outcomes.append(outcome)
             self._publish(outcome)
-        return self._reply_for(text, already_said, outcomes, provider, on_text, on_reset)
+        reply = self._reply_for(text, (already_said + " " + plan).strip(), outcomes, provider,
+                                on_text, on_reset)
+        if plan:
+            reply.text = f"{plan} {reply.text}".strip()
+        return reply
+
+    def _plan_line(self, calls: list[ToolCall], lang: str) -> str:
+        """ "I will open the app Chrome, then take a screenshot." """
+        from .actions import hindi
+
+        whats = []
+        for call in calls:
+            call = self._reroute(call)
+            act = REGISTRY.get(str(call.name)) or REGISTRY.get(str(call.name).lower())
+            if act is None:
+                continue
+            try:
+                args = validate_args(act, call.args)
+                said = (hindi.describe(act.name, args) if lang == "hi" else None) \
+                    or act.describe(args)
+            except (ActionError, KeyError, TypeError):
+                continue
+            whats.append(said)
+        if len(whats) < 2:
+            return ""
+        return prompts.phrase(lang, "plan", steps=prompts.join_steps(lang, whats))
 
     def _reply_for(self, user_text, already_said, outcomes, provider, on_text, on_reset) -> Reply:
         """Step 5: turn the results into a spoken reply. No tools are offered."""

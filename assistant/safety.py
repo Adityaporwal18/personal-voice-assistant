@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import blocklist
+from .actions import hindi
 from .actions.registry import REGISTRY, Action, ActionError, validate_args
 from .providers.base import ToolCall
 from .types import Outcome, Source
@@ -39,6 +40,10 @@ class Verdict:
     args: dict | None = None
     reason: str = ""
     what: str = ""               # "close the app Chrome", used in the question
+    what_hi: str = ""            # the same in Hindi
+
+    def said(self, lang: str) -> str:
+        return self.what_hi if lang == "hi" and self.what_hi else self.what
 
 
 class Gate:
@@ -92,11 +97,12 @@ class Gate:
         # 6. Confirmation. Free models pick the wrong action more often, so
         # more kinds of actions are read back when one of them chose it.
         what = act.describe(args)
+        what_hi = hindi.describe(act.name, args) or what
         if act.needs_confirm(args) or (act.confirm_free and provider != "claude"):
             log.add(act.name, args, "asked", what, provider, source.device)
-            return Verdict("confirm", act, args, what=what)
+            return Verdict("confirm", act, args, what=what, what_hi=what_hi)
 
-        return Verdict("allow", act, args, what=what)
+        return Verdict("allow", act, args, what=what, what_hi=what_hi)
 
     def run(self, act: Action, args: dict, source: Source, provider: str,
             on_text=None) -> Outcome:
