@@ -1,0 +1,81 @@
+"""Actions that control the assistant itself: memory, AI mode and private mode."""
+
+from __future__ import annotations
+
+from .registry import ActionError, ActionResult, action
+
+GROUP = "Assistant"
+
+
+@action("remember_fact", GROUP,
+        "Remember a fact the user asks you to keep, such as 'my college is X' or 'my sister's "
+        "birthday is 4 May'. Write it as one clear sentence.",
+        params={"fact": {"type": "string", "maxLength": 300}},
+        required=["fact"],
+        describe=lambda a: f"remember that {a['fact']}",
+        confirm_free=True)
+def remember_fact(ctx, fact: str) -> ActionResult:
+    ctx.core.memory.add_fact(fact)
+    return ActionResult(True, f"Saved: {fact}")
+
+
+def _find_fact(ctx, args: dict) -> dict:
+    """Find the one remembered fact that matches, so the question can show it."""
+    matches = ctx.core.memory.find_facts(args["about"])
+    if not matches:
+        raise ActionError(f"I have nothing saved about {args['about']}.")
+    if len(matches) > 1:
+        listed = "; ".join(m["text"] for m in matches[:4])
+        raise ActionError(f"Several saved facts match: {listed}. Say which one more exactly.")
+    return {"about": matches[0]["text"]}
+
+
+@action("forget_fact", GROUP,
+        "Delete one remembered fact. Give a few words that appear in it. The user is asked to "
+        "confirm first.",
+        params={"about": {"type": "string", "maxLength": 300,
+                          "description": "Words from the fact to delete"}},
+        required=["about"],
+        describe=lambda a: f"forget this: {a['about']}",
+        prepare=_find_fact, confirm=True, sensitive=True)
+def forget_fact(ctx, about: str) -> ActionResult:
+    for fact in ctx.core.memory.facts():
+        if fact["text"] == about:
+            ctx.core.memory.delete_fact(fact["id"])
+            return ActionResult(True, "Forgotten.")
+    raise ActionError("That fact is already gone.")
+
+
+MODE_NAMES = {"auto": "Auto", "paid": "Paid only", "free": "Free only", "offline": "Offline only"}
+
+
+@action("set_ai_mode", GROUP,
+        "Switch which AI services are used. auto: paid first with free backups. paid: paid "
+        "only. free: free services only. offline: only the model on this laptop. Use this "
+        "when the user says things like 'switch to free mode' or 'switch to offline mode'.",
+        params={"mode": {"type": "string", "enum": ["auto", "paid", "free", "offline"]}},
+        required=["mode"],
+        describe=lambda a: f"switch to {MODE_NAMES.get(a['mode'], a['mode'])} mode")
+def set_ai_mode(ctx, mode: str) -> ActionResult:
+    ctx.core.settings.set("ai_mode", mode)
+    ctx.core.router.clear_cooldowns()
+    ctx.core.events.publish("settings", name=ctx.core.settings.name,
+                            mode=ctx.core.settings.effective_mode,
+                            accent=ctx.core.settings.get("accent"))
+    return ActionResult(True, f"AI mode is now {MODE_NAMES[mode]}. It stays until you change it.")
+
+
+@action("set_private_mode", GROUP,
+        "Turn private mode on or off. In private mode only the offline AI on this laptop is "
+        "used and nothing is sent to a cloud service.",
+        params={"on": {"type": "boolean"}},
+        required=["on"],
+        describe=lambda a: f"turn private mode {'on' if a['on'] else 'off'}")
+def set_private_mode(ctx, on: bool) -> ActionResult:
+    ctx.core.settings.set("private_mode", bool(on))
+    ctx.core.router.clear_cooldowns()
+    ctx.core.events.publish("settings", name=ctx.core.settings.name,
+                            mode=ctx.core.settings.effective_mode,
+                            accent=ctx.core.settings.get("accent"))
+    state = "on. Only the offline AI is used now" if on else "off"
+    return ActionResult(True, f"Private mode is {state}.")

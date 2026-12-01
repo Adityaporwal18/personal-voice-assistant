@@ -1,0 +1,499 @@
+"""The web server: the API used by the app, the live connection, and the app's files.
+
+Rules enforced here:
+- Only devices on the local network or Tailscale get an answer.
+- Every API request must carry a device token.
+- Things that change security (PIN, enrolment, pairing a phone) only work on
+  the laptop itself.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlparse
+
+import psutil
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.websockets import WebSocketDisconnect
+
+from .. import __version__, prompts
+from ..actions.registry import REGISTRY
+from ..config import data_dir, phone_port
+from ..providers import is_online
+from ..security import SecurityError
+from ..settings import SettingsError
+from ..types import Source
+from . import net
+from .hub import Connection, Hub
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+
+# Settings a paired phone may change. Everything else needs the laptop.
+PHONE_SETTINGS = {"ai_mode", "private_mode", "accent", "language", "voice_en", "voice_hi",
+                  "voice_speed", "home_city"}
+PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "tailscale-user-login")
+MAX_UPLOAD = 12 * 1024 * 1024
+VOICE_SAMPLES_NEEDED = 5
+FACE_SAMPLES_NEEDED = 3
+
+
+@dataclass
+class Client:
+    """The device that sent a request."""
+    device: str      # "laptop" or the id of a paired phone
+    name: str
+    local: bool      # True when the request came from the laptop itself
+
+
+class CommandBody(BaseModel):
+    text: str
+    speak: bool = True
+
+
+class ConfirmBody(BaseModel):
+    yes: bool
+
+
+class PinBody(BaseModel):
+    pin: str
+    current: str = ""
+
+
+class DeviceBody(BaseModel):
+    name: str = "Phone"
+
+
+def create_app(core, runtime=None) -> FastAPI:
+    app = FastAPI(title="Personal Voice Assistant", docs_url=None, redoc_url=None,
+                  openapi_url=None)
+    hub = Hub(core)
+    app.state.hub = hub
+    failed_tokens: dict[str, list[float]] = {}
+    voice_samples: list = []      # voice samples collected during enrolment
+
+    if runtime is not None:
+        responder = runtime.responder
+    else:
+        from ..audio.respond import Responder
+
+        responder = Responder(core, None)
+
+    # --- who is asking ---------------------------------------------------------
+
+    def is_local(headers, host: str | None) -> bool:
+        """True only for the laptop's own browser, not for a proxy on the laptop."""
+        return net.is_loopback(host) and not any(h in headers for h in PROXY_HEADERS)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        host = request.client.host if request.client else ""
+        if not net.client_allowed(host) or not net.host_header_allowed(
+                request.headers.get("host", "")):
+            return JSONResponse({"detail": "This server only answers your own devices."},
+                                status_code=403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store" if request.url.path.startswith(
+            "/api") else "no-cache"
+        return response
+
+    def too_many_failures(host: str) -> bool:
+        recent = [t for t in failed_tokens.get(host, []) if time.time() - t < 300]
+        failed_tokens[host] = recent
+        return len(recent) >= 10
+
+    def client(request: Request) -> Client:
+        host = request.client.host if request.client else ""
+        if too_many_failures(host):
+            raise HTTPException(429, "Too many wrong tokens. Try again in a few minutes.")
+        token = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        device = core.security.devices.check(token)
+        if device is None:
+            failed_tokens.setdefault(host, []).append(time.time())
+            raise HTTPException(401, "Missing or wrong device token.")
+        local = device["id"] == "laptop" and is_local(request.headers, host)
+        return Client(device["id"], device["name"], local)
+
+    def laptop_only(who: Client = Depends(client)) -> Client:
+        if not who.local:
+            raise HTTPException(403, "This can only be done on the laptop itself.")
+        return who
+
+    def play_for(who: Client, speak: bool = True):
+        """Where a spoken reply goes: laptop speakers, or the phone that asked."""
+        if not speak:
+            return None
+        if who.local:
+            return runtime.laptop_play() if runtime else None
+        return hub.sound_sender(who.device) if hub.connected(who.device) else None
+
+    # --- start-up and status ---------------------------------------------------------
+
+    @app.get("/api/local-token")
+    def local_token(request: Request):
+        """The laptop's own browser gets its token here. Nobody else can."""
+        host = request.client.host if request.client else ""
+        if not is_local(request.headers, host):
+            raise HTTPException(403, "Open the link from the Security screen on the laptop.")
+        return {"token": core.security.devices.laptop_token()}
+
+    @app.get("/api/state")
+    def state(who: Client = Depends(client)):
+        settings = core.settings
+        return {
+            "version": __version__,
+            "name": settings.name,
+            "wake_phrase": settings.wake_phrase,
+            "mode": settings.get("ai_mode"),
+            "effective_mode": settings.effective_mode,
+            "private_mode": settings.get("private_mode"),
+            "accent": settings.get("accent"),
+            "state": core.state,
+            "device": {"id": who.device, "name": who.name, "local": who.local},
+            "parts": runtime.status() if runtime else {"loading": False},
+            "security": {**core.security.status(),
+                         "unlocked": core.security.is_unlocked(who.device)},
+            "providers": core.router.status(),
+            "last_provider": core.router.last_used,
+            "hardware": core.hardware.as_dict(),
+            "recommended": core.recommended,
+            "pending": core.brain.pending(),
+        }
+
+    @app.get("/api/system")
+    def system(who: Client = Depends(client)):
+        battery = psutil.sensors_battery()
+        return {
+            "time": time.time(),
+            "cpu": round(psutil.cpu_percent(interval=None)),
+            "memory": round(psutil.virtual_memory().percent),
+            "battery": None if battery is None else {
+                "percent": round(battery.percent), "charging": bool(battery.power_plugged)},
+            "online": is_online(),
+            "mode": core.settings.effective_mode,
+            "last_provider": core.router.last_used,
+        }
+
+    # --- commands ----------------------------------------------------------------------
+
+    @app.post("/api/command")
+    def command(body: CommandBody, who: Client = Depends(client)):
+        """A typed command."""
+        text = body.text.strip()[:1000]
+        if not text:
+            raise HTTPException(400, "Type a command first.")
+        core.events.publish("heard", text=text, device=who.device)
+        reply = responder.respond(text, Source(device=who.device, local=who.local),
+                                  play_for(who, body.speak))
+        return reply.public() if reply else {"text": ""}
+
+    @app.post("/api/audio")
+    async def audio(request: Request, who: Client = Depends(client)):
+        """A spoken command recorded in the browser (phone, or laptop without a mic loop)."""
+        data = await request.body()
+        if not data or len(data) > MAX_UPLOAD:
+            raise HTTPException(400, "The recording is empty or too long.")
+        return await run_in_threadpool(handle_audio, who, data)
+
+    def handle_audio(who: Client, data: bytes) -> dict:
+        from ..audio.io import decode
+        from ..audio.loop import hint_words
+
+        if runtime is None or runtime.transcriber is None:
+            raise HTTPException(503, "Speech to text is still loading. Try again in a moment.")
+        started = time.time()
+        try:
+            samples = decode(data)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        allowed, score = core.security.voice_allowed(samples, who.device)
+        if not allowed:
+            core.log.add("voice_check", {"score": round(score, 2)}, "blocked",
+                         "voice not recognised", device=who.device)
+            core.events.publish("rejected", score=round(score, 2), device=who.device)
+            return {"rejected": True, "heard": "", "text": prompts.phrase("en", "not_verified")}
+        try:
+            text, _lang = runtime.transcriber.transcribe(samples, hint_words(core.settings))
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        if not text:
+            return {"heard": "", "text": ""}
+        core.events.publish("heard", text=text, device=who.device)
+        timing = {"speech_to_text": round(time.time() - started, 2)}
+        reply = responder.respond(text, Source(device=who.device, local=who.local),
+                                  play_for(who), timing, started)
+        return {"heard": text, **(reply.public() if reply else {"text": ""})}
+
+    @app.post("/api/talk")
+    def talk(who: Client = Depends(laptop_only)):
+        """Push-to-talk using the laptop microphone."""
+        if runtime is None or runtime.loop is None:
+            raise HTTPException(409, "The laptop microphone is not running.")
+        runtime.loop.push_to_talk()
+        return {"ok": True}
+
+    @app.post("/api/stop")
+    def stop(who: Client = Depends(client)):
+        if runtime is not None and runtime.loop is not None:
+            runtime.loop.stop_speaking()
+        responder.stop()
+        return {"ok": True}
+
+    @app.post("/api/confirm")
+    def confirm(body: ConfirmBody, who: Client = Depends(client)):
+        """Answer a waiting "yes or no" question with a button."""
+        reply = responder.respond("yes" if body.yes else "no",
+                                  Source(device=who.device, local=who.local), play_for(who))
+        return reply.public() if reply else {"text": ""}
+
+    @app.post("/api/vision")
+    async def vision(image: UploadFile = File(...), question: str = Form(""),
+                     mode: str = Form("describe"), who: Client = Depends(client)):
+        """A photo from the Camera screen, with a question about it."""
+        data = await image.read()
+        if not data or len(data) > MAX_UPLOAD:
+            raise HTTPException(400, "The photo is empty or too large.")
+        return await run_in_threadpool(handle_vision, who, data, question[:500], mode)
+
+    def handle_vision(who: Client, data: bytes, question: str, mode: str) -> dict:
+        from ..vision import MODES, ask_about_image, prepare_image
+
+        if mode not in MODES:
+            raise HTTPException(400, "Unknown camera mode.")
+        try:
+            jpeg = prepare_image(data)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        source = Source(device=who.device, local=who.local)
+        play = play_for(who)
+        speech = None
+        if play and responder.speaker:
+            from ..audio.tts import SpeechQueue
+
+            speech = SpeechQueue(responder.speaker, play)
+        core.set_state("thinking", who.device)
+        try:
+            answer = ask_about_image(core, jpeg, question, mode, source)
+            if speech:
+                for sentence in answer.replace("।", "। ").split(". "):
+                    speech.say(sentence)
+        finally:
+            if speech:
+                speech.close()
+            core.set_state("idle", who.device)
+        return {"text": answer, "provider": core.router.last_used}
+
+    # --- activity, settings, actions --------------------------------------------------------
+
+    @app.get("/api/activity")
+    def activity(who: Client = Depends(client)):
+        names = {"laptop": "Laptop", **{d["id"]: d["name"] for d in core.security.devices.list()}}
+        return {"turns": core.memory.recent_turns(80), "actions": core.log.recent(150),
+                "devices": names}
+
+    @app.get("/api/settings")
+    def get_settings(who: Client = Depends(client)):
+        from ..settings import CHOICES
+
+        return {"settings": core.settings.all(),
+                "choices": {key: sorted(values) for key, values in CHOICES.items()}}
+
+    @app.put("/api/settings")
+    def put_settings(body: dict, who: Client = Depends(client)):
+        for key in body:
+            if not who.local and key not in PHONE_SETTINGS:
+                raise HTTPException(403, f"'{key}' can only be changed on the laptop.")
+        try:
+            clean = {key: core.settings.check(key, value) for key, value in body.items()}
+        except SettingsError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        for key, value in clean.items():
+            core.settings.set(key, value)
+        unknown: list[str] = []
+        if "assistant_name" in clean and runtime is not None:
+            unknown = runtime.rename(core.settings.name)
+        if "ai_mode" in clean or "private_mode" in clean:
+            core.router.clear_cooldowns()
+        core.events.publish("settings", name=core.settings.name,
+                            mode=core.settings.effective_mode,
+                            accent=core.settings.get("accent"))
+        return {"settings": core.settings.all(), "wake_unknown_words": unknown}
+
+    @app.get("/api/actions")
+    def actions(who: Client = Depends(client)):
+        disabled = set(core.settings.get("disabled_actions"))
+        return [
+            {"name": act.name, "group": act.group, "description": act.description,
+             "enabled": act.name not in disabled,
+             "asks": ("always" if act.confirm else "with free models" if act.confirm_free
+                      else "never")}
+            for act in REGISTRY.values()
+        ]
+
+    @app.get("/api/screenshots/{name}")
+    def screenshot_file(name: str, who: Client = Depends(client)):
+        folder = (data_dir() / "screenshots").resolve()
+        path = (folder / name).resolve()
+        if not path.is_relative_to(folder) or not path.is_file():
+            raise HTTPException(404, "No such screenshot.")
+        return FileResponse(path)
+
+    # --- security: PIN -----------------------------------------------------------------------
+
+    @app.post("/api/security/pin")
+    def set_pin(body: PinBody, who: Client = Depends(laptop_only)):
+        security = core.security
+        if security.has_pin():
+            ok, message = security.try_pin(body.current, who.device)
+            if not ok:
+                raise HTTPException(403, message if body.current else "Type the current PIN too.")
+        try:
+            security.set_pin(body.pin)
+        except SecurityError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True}
+
+    @app.post("/api/security/unlock")
+    def unlock(body: PinBody, who: Client = Depends(client)):
+        ok, message = core.security.try_pin(body.pin, who.device)
+        return {"ok": ok, "message": message}
+
+    @app.post("/api/security/lock")
+    def lock(who: Client = Depends(client)):
+        core.security.lock(who.device)
+        return {"ok": True}
+
+    # --- security: voice and face enrolment (laptop only) ----------------------------------------
+
+    @app.post("/api/security/voice/sample")
+    def voice_sample(who: Client = Depends(laptop_only)):
+        """Record one sample sentence from the laptop microphone."""
+        from ..audio.io import loudness, record_clip
+
+        if core.security.voice is None:
+            raise HTTPException(503, "The voice lock is not ready. Run: python -m assistant setup")
+        try:
+            clip = record_clip(4.0)
+        except Exception as exc:
+            raise HTTPException(503, f"The microphone could not be used: {exc}") from exc
+        if loudness((clip * 32768).astype("int16")) < 150:
+            raise HTTPException(400, "I could not hear you. Speak a little louder and try again.")
+        voice_samples.append(clip)
+        return {"count": len(voice_samples), "needed": VOICE_SAMPLES_NEEDED}
+
+    @app.post("/api/security/voice/finish")
+    def voice_finish(who: Client = Depends(laptop_only)):
+        if len(voice_samples) < VOICE_SAMPLES_NEEDED:
+            raise HTTPException(400, f"Record {VOICE_SAMPLES_NEEDED} samples first.")
+        core.security.voice.enroll(list(voice_samples))
+        voice_samples.clear()
+        core.log.add("voice_enrolment", {}, "done", "voice print saved", device=who.device)
+        return {"ok": True, **core.security.status()}
+
+    @app.delete("/api/security/voice")
+    def voice_clear(who: Client = Depends(laptop_only)):
+        voice_samples.clear()
+        if core.security.voice is not None:
+            core.security.voice.clear()
+        return {"ok": True, **core.security.status()}
+
+    @app.post("/api/security/face/sample")
+    def face_sample(who: Client = Depends(laptop_only)):
+        """Take one photo with the laptop camera and save the face in it."""
+        from ..actions.registry import ActionError
+
+        if core.security.face is None:
+            raise HTTPException(503, "Face unlock is not ready. Run: python -m assistant setup")
+        try:
+            count = core.security.face.add_sample()
+        except (ActionError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"count": count, "needed": FACE_SAMPLES_NEEDED, **core.security.status()}
+
+    @app.delete("/api/security/face")
+    def face_clear(who: Client = Depends(laptop_only)):
+        if core.security.face is not None:
+            core.security.face.clear()
+        return {"ok": True, **core.security.status()}
+
+    # --- security: phones -------------------------------------------------------------------------
+
+    @app.get("/api/security/devices")
+    def devices(who: Client = Depends(client)):
+        online = hub.devices_online()
+        return {
+            "devices": [{**d, "online": d["id"] in online} for d in core.security.devices.list()],
+            "addresses": net.lan_addresses(),
+            "phone_port": phone_port(),
+            "phone_access": core.settings.get("phone_access"),
+        }
+
+    @app.post("/api/security/devices")
+    def pair_device(body: DeviceBody, who: Client = Depends(laptop_only)):
+        """Pair a phone. The link and QR code hold its token and are shown once."""
+        import segno
+
+        addresses = net.lan_addresses()
+        if not addresses:
+            raise HTTPException(409, "The laptop is not on a network.")
+        device_id, token = core.security.devices.pair(body.name)
+        links = [f"https://{address}:{phone_port()}/#token={token}" for address in addresses]
+        qr = segno.make(links[0], error="m").svg_inline(scale=5, border=2, dark="#0b1016",
+                                                        light="#ffffff")
+        core.log.add("pair_device", {"name": body.name}, "done", "phone paired",
+                     device=who.device)
+        return {"id": device_id, "links": links, "qr": qr}
+
+    @app.delete("/api/security/devices/{device_id}")
+    def remove_device(device_id: str, who: Client = Depends(laptop_only)):
+        core.security.devices.revoke(device_id)
+        hub.kick(device_id)
+        return {"ok": True}
+
+    # --- the live connection ----------------------------------------------------------------------
+
+    @app.websocket("/ws")
+    async def live(socket: WebSocket):
+        host = socket.client.host if socket.client else ""
+        host_header = socket.headers.get("host", "")
+        origin = socket.headers.get("origin")
+        if (not net.client_allowed(host) or not net.host_header_allowed(host_header)
+                or (origin and urlparse(origin).netloc != host_header)):
+            await socket.close(code=4403)
+            return
+        await socket.accept()
+        try:
+            # The first message must carry the device token.
+            hello = await asyncio.wait_for(socket.receive_json(), timeout=8)
+        except (asyncio.TimeoutError, WebSocketDisconnect, ValueError):
+            await socket.close(code=4401)
+            return
+        device = core.security.devices.check(str(hello.get("token", "")))
+        if device is None:
+            await socket.close(code=4401)
+            return
+        local = device["id"] == "laptop" and is_local(socket.headers, host)
+        connection = Connection(device["id"], local, socket, asyncio.get_running_loop())
+        hub.add(connection)
+        pump = asyncio.create_task(connection.pump())
+        connection.push({"type": "hello", "device": device["id"], "state": core.state})
+        try:
+            while True:
+                await socket.receive_text()      # the app only sends keep-alive pings
+        except WebSocketDisconnect:
+            pass
+        finally:
+            hub.remove(connection)
+            pump.cancel()
+
+    # The app itself (HTML, CSS, JavaScript). It holds no data, so it needs no token.
+    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    return app

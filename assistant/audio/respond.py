@@ -1,0 +1,111 @@
+"""Ask the brain and speak its reply as it is written.
+
+Used by the laptop voice loop, by typed commands and by phone requests. The
+only difference between them is the "play" function: laptop speakers, or
+sending the sound to the phone.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+
+from .. import language
+from ..types import Reply, Source
+from .tts import SpeechQueue
+
+
+class Responder:
+    def __init__(self, core, speaker):
+        self.core = core
+        self.speaker = speaker
+        self._stop = threading.Event()
+        self.on_stop = []          # extra things to do on stop, such as silencing the speakers
+
+    def stop(self) -> None:
+        """Cut the current reply off mid-sentence."""
+        self._stop.set()
+        for callback in self.on_stop:
+            callback()
+
+    def respond(self, text: str, source: Source, play=None, timing: dict | None = None,
+                started: float | None = None, poll=None) -> Reply | None:
+        """Handle one command.
+
+        play:  function (samples, rate) that plays one sentence, or None for no voice
+        poll:  function called while waiting; return True to stop (the laptop
+               loop uses it to listen for the spoken stop command)
+        """
+        core = self.core
+        timing = timing if timing is not None else {}
+        started = started or time.time()
+        self._stop.clear()
+        core.set_state("thinking", source.device)
+
+        def play_and_time(samples, rate) -> None:
+            if "first_sound" not in timing:
+                timing["first_sound"] = round(time.time() - started, 2)
+            core.set_state("speaking", source.device)
+            if play:
+                play(samples, rate)
+
+        speech = SpeechQueue(self.speaker, play_and_time) if play and self.speaker else None
+        splitter = language.SentenceSplitter(speech.say) if speech else None
+        cancelled = threading.Event()
+        result: dict = {}
+
+        def on_text(piece: str) -> None:
+            if cancelled.is_set():
+                return
+            if "first_text" not in timing:
+                timing["first_text"] = round(time.time() - started, 2)
+            core.events.publish("reply_part", text=piece, device=source.device)
+            if splitter:
+                splitter.feed(piece)
+
+        def on_reset() -> None:
+            if splitter:
+                splitter.reset()
+                speech.forget_waiting()
+            core.events.publish("reply_reset", device=source.device)
+
+        def work() -> None:
+            try:
+                result["reply"] = core.brain.handle(text, source, on_text, on_reset)
+            except Exception as exc:
+                core.events.publish("error", message=f"Something went wrong: {exc}")
+            finally:
+                if speech:
+                    splitter.flush()
+                    speech.close()
+
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+
+        # While thinking and speaking, only the stop command is listened for.
+        while worker.is_alive() or (speech and speech.busy()):
+            if self._stop.is_set():
+                break
+            if poll:
+                if poll():
+                    self.stop()
+            else:
+                time.sleep(0.03)
+
+        stopped = self._stop.is_set()
+        if stopped:
+            cancelled.set()
+            if speech:
+                speech.cancel()
+            core.events.publish("stopped", device=source.device)
+        worker.join()
+        if speech:
+            speech.wait()
+
+        reply = result.get("reply")
+        if reply is not None:
+            timing["total"] = round(time.time() - started, 2)
+            core.events.publish("reply", **reply.public(), device=source.device,
+                                heard=text, timing=timing, stopped=stopped)
+        core.set_state("idle", source.device)
+        return reply

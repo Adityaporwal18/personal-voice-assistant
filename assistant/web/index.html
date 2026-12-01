@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en" data-accent="cyan">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070b10">
+  <title>Assistant</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div class="grid-bg" aria-hidden="true"></div>
+
+  <!-- Small system panels at the edges (hidden on a phone) -->
+  <aside class="panel panel-tl" aria-label="Time">
+    <div class="panel-big" id="p-time">--:--</div>
+    <div class="panel-sub" id="p-date"></div>
+  </aside>
+  <aside class="panel panel-tr" aria-label="Laptop">
+    <div class="meter"><span>Battery</span><b id="p-battery">--</b><i><em id="p-battery-bar"></em></i></div>
+    <div class="meter"><span>CPU</span><b id="p-cpu">--</b><i><em id="p-cpu-bar"></em></i></div>
+    <div class="meter"><span>Memory</span><b id="p-mem">--</b><i><em id="p-mem-bar"></em></i></div>
+  </aside>
+  <aside class="panel panel-bl" aria-label="Connection">
+    <div class="status-line"><span class="dot" id="p-net-dot"></span><span id="p-net">Checking</span></div>
+    <div class="panel-sub">AI mode: <b id="p-mode">auto</b></div>
+    <div class="panel-sub">Answered by: <b id="p-provider">nobody yet</b></div>
+  </aside>
+  <aside class="panel panel-br" aria-label="Voice parts">
+    <div class="status-line"><span class="dot" id="p-mic-dot"></span><span id="p-mic">Microphone</span></div>
+    <div class="status-line"><span class="dot" id="p-wake-dot"></span><span id="p-wake">Wake phrase</span></div>
+    <div class="status-line"><span class="dot" id="p-lock-dot"></span><span id="p-lock">Voice lock</span></div>
+  </aside>
+
+  <main id="app">
+    <!-- HOME -->
+    <section class="screen active" id="screen-home">
+      <div class="orb-wrap">
+        <canvas id="orb" width="720" height="720" aria-hidden="true"></canvas>
+        <button class="orb-button" id="orb-button" aria-label="Talk to the assistant"></button>
+      </div>
+      <div class="state-line" id="state-line" aria-live="polite">Starting</div>
+      <div class="transcript" id="transcript" aria-live="polite">
+        <p class="heard" id="t-heard"></p>
+        <p class="reply" id="t-reply"></p>
+        <div class="chips" id="t-actions"></div>
+        <div class="confirm" id="t-confirm" hidden>
+          <span id="t-confirm-text"></span>
+          <div class="row">
+            <button class="btn primary" id="confirm-yes">Yes</button>
+            <button class="btn" id="confirm-no">No</button>
+          </div>
+        </div>
+        <div class="notice" id="t-notice" hidden></div>
+      </div>
+      <form class="command-bar" id="command-form" autocomplete="off">
+        <button type="button" class="icon-btn mic" id="mic-button" aria-label="Push to talk" title="Push to talk (Space)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2Z"/></svg>
+        </button>
+        <input id="command-input" type="text" placeholder="Type a command, or say the wake phrase" aria-label="Type a command">
+        <button type="button" class="icon-btn" id="stop-button" aria-label="Stop" title="Stop (Esc)" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>
+        </button>
+        <button type="submit" class="icon-btn" aria-label="Send">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 21 12 4 4l2.5 8L4 20Zm4.2-7.2L7 17l10-5L7 7l1.2 4.2H13v1.6H8.2Z"/></svg>
+        </button>
+      </form>
+    </section>
+
+    <!-- ACTIVITY -->
+    <section class="screen" id="screen-activity">
+      <header class="screen-head">
+        <h1>Activity</h1>
+        <p>Every command, and what was done for it.</p>
+      </header>
+      <div class="filters" id="activity-filters">
+        <button class="chip-btn active" data-filter="all">All</button>
+        <button class="chip-btn" data-filter="done">Done</button>
+        <button class="chip-btn" data-filter="blocked">Blocked</button>
+        <button class="chip-btn" data-filter="failed">Failed</button>
+      </div>
+      <ol class="timeline" id="timeline"></ol>
+    </section>
+
+    <!-- CAMERA -->
+    <section class="screen" id="screen-camera">
+      <header class="screen-head">
+        <h1>Camera</h1>
+        <p>Show something to the camera and ask about it.</p>
+      </header>
+      <div class="camera-frame">
+        <video id="camera-video" playsinline muted></video>
+        <img id="camera-still" alt="The captured photo" hidden>
+        <div class="camera-answer" id="camera-answer" hidden></div>
+        <div class="camera-empty" id="camera-empty">
+          <button class="btn primary" id="camera-start">Turn the camera on</button>
+          <label class="btn" for="camera-file">Choose a photo</label>
+          <input type="file" id="camera-file" accept="image/*" capture="environment" hidden>
+        </div>
+      </div>
+      <div class="camera-modes" id="camera-modes">
+        <button class="chip-btn active" data-mode="describe">Describe</button>
+        <button class="chip-btn" data-mode="read">Read text</button>
+        <button class="chip-btn" data-mode="identify">What is this?</button>
+      </div>
+      <form class="command-bar" id="camera-form" autocomplete="off">
+        <input id="camera-question" type="text" placeholder="Ask about what the camera sees (optional)" aria-label="Question about the picture">
+        <button type="button" class="btn" id="camera-again" hidden>Again</button>
+        <button type="submit" class="btn primary" id="camera-capture">Capture</button>
+      </form>
+    </section>
+
+    <!-- SECURITY -->
+    <section class="screen" id="screen-security">
+      <header class="screen-head">
+        <h1>Security</h1>
+        <p>Who can give commands, and from which devices.</p>
+      </header>
+      <div class="cards">
+        <article class="card" id="card-voice">
+          <h2>Voice lock <span class="tag" id="voice-tag">off</span></h2>
+          <p>Only your voice can give commands. Record five short sentences once.</p>
+          <div class="enrol" id="voice-enrol" hidden>
+            <p class="enrol-say">Read aloud: <b id="voice-sentence"></b></p>
+            <div class="steps" id="voice-steps"></div>
+          </div>
+          <div class="row">
+            <button class="btn primary laptop-only" id="voice-record">Record a sample</button>
+            <button class="btn laptop-only" id="voice-clear">Remove voice print</button>
+            <label class="switch"><input type="checkbox" id="set-voice_lock" class="laptop-only"><span></span>Use it</label>
+          </div>
+        </article>
+
+        <article class="card" id="card-face">
+          <h2>Face unlock <span class="tag" id="face-tag">off</span></h2>
+          <p>Checks on the laptop camera that it is you before a file or memory is deleted.</p>
+          <div class="steps" id="face-steps"></div>
+          <div class="row">
+            <button class="btn primary laptop-only" id="face-capture">Take a photo</button>
+            <button class="btn laptop-only" id="face-clear">Remove face data</button>
+            <label class="switch"><input type="checkbox" id="set-face_unlock" class="laptop-only"><span></span>Use it</label>
+          </div>
+        </article>
+
+        <article class="card" id="card-pin">
+          <h2>PIN <span class="tag" id="pin-tag">not set</span></h2>
+          <p>Lets you in when your voice or face is not recognised. 4 to 6 digits.</p>
+          <form class="row" id="unlock-form" autocomplete="off">
+            <input type="password" inputmode="numeric" maxlength="6" id="unlock-pin" placeholder="PIN" aria-label="PIN">
+            <button class="btn primary" type="submit">Unlock for 10 minutes</button>
+          </form>
+          <form class="row laptop-only-block" id="pin-form" autocomplete="off">
+            <input type="password" inputmode="numeric" maxlength="6" id="pin-current" placeholder="Current PIN" aria-label="Current PIN">
+            <input type="password" inputmode="numeric" maxlength="6" id="pin-new" placeholder="New PIN" aria-label="New PIN">
+            <button class="btn" type="submit">Save PIN</button>
+          </form>
+        </article>
+
+        <article class="card">
+          <h2>Private mode <span class="tag" id="private-tag">off</span></h2>
+          <p>Uses only the offline AI on this laptop. Nothing you say is sent to a cloud service.</p>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="set-private_mode"><span></span>Private mode</label>
+          </div>
+        </article>
+
+        <article class="card wide">
+          <h2>Devices</h2>
+          <p>Phones that can use the assistant. Each one has its own secret token.</p>
+          <ul class="device-list" id="device-list"></ul>
+          <form class="row laptop-only-block" id="pair-form" autocomplete="off">
+            <input type="text" id="pair-name" placeholder="Name, for example My phone" maxlength="40" aria-label="Phone name">
+            <button class="btn primary" type="submit">Add a phone</button>
+          </form>
+          <div class="pair-result" id="pair-result" hidden></div>
+        </article>
+
+        <article class="card wide">
+          <h2>Action log</h2>
+          <p>Everything the assistant did or refused, newest first.</p>
+          <div class="table-wrap">
+            <table class="log">
+              <thead><tr><th>Time</th><th>Action</th><th>Result</th><th>Detail</th><th>From</th></tr></thead>
+              <tbody id="log-body"></tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="screen" id="screen-settings">
+      <header class="screen-head">
+        <h1>Settings</h1>
+        <p>Name, voice, language and which AI answers.</p>
+      </header>
+      <div class="cards">
+        <article class="card">
+          <h2>Assistant</h2>
+          <label class="field">Name
+            <span class="row"><input type="text" id="set-assistant_name" maxlength="24" class="laptop-only">
+            <button class="btn laptop-only" id="save-name">Save</button></span>
+          </label>
+          <p class="hint" id="name-hint">The wake phrase is "Hey" followed by this name.</p>
+          <label class="field">Home city (for the weather)
+            <span class="row"><input type="text" id="set-home_city" maxlength="60">
+            <button class="btn" id="save-city">Save</button></span>
+          </label>
+          <label class="field">Colour
+            <span class="segmented" data-setting="accent">
+              <button data-value="cyan">Cyan</button><button data-value="amber">Amber</button>
+            </span>
+          </label>
+        </article>
+
+        <article class="card">
+          <h2>Voice and language</h2>
+          <label class="field">Language you speak
+            <span class="segmented" data-setting="language">
+              <button data-value="auto">Auto</button><button data-value="en">English</button><button data-value="hi">Hindi / Hinglish</button>
+            </span>
+          </label>
+          <label class="field">English voice <select id="set-voice_en"></select></label>
+          <label class="field">Hindi voice <select id="set-voice_hi"></select></label>
+          <label class="field">Speed <input type="range" id="set-voice_speed" min="0.6" max="1.5" step="0.05"></label>
+        </article>
+
+        <article class="card">
+          <h2>Wake phrase</h2>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="set-wake_enabled" class="laptop-only"><span></span>Listen for the wake phrase</label>
+          </div>
+          <label class="field">Sensitivity <input type="range" id="set-wake_sensitivity" min="0" max="1" step="0.05" class="laptop-only"></label>
+          <p class="hint">Higher reacts faster. Lower makes false wake-ups rarer. Push-to-talk (the mic button or the Space key) always works.</p>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="set-phone_access" class="laptop-only"><span></span>Let phones connect (needs a restart)</label>
+          </div>
+        </article>
+
+        <article class="card">
+          <h2>AI provider</h2>
+          <span class="segmented" data-setting="ai_mode">
+            <button data-value="auto">Auto</button><button data-value="paid">Paid only</button><button data-value="free">Free only</button><button data-value="offline">Offline only</button>
+          </span>
+          <p class="hint" id="mode-hint"></p>
+          <ul class="provider-list" id="provider-list"></ul>
+        </article>
+
+        <article class="card wide">
+          <h2>Actions</h2>
+          <p>Switch off anything you do not want the assistant to do.</p>
+          <div id="action-groups"></div>
+        </article>
+
+        <article class="card wide">
+          <h2>This laptop</h2>
+          <p id="hardware-line"></p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <nav class="nav" aria-label="Screens">
+    <button class="nav-btn active" data-screen="home"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="9" fill="none" stroke-width="1.6"/></svg><span>Home</span></button>
+    <button class="nav-btn" data-screen="activity"><svg viewBox="0 0 24 24"><path d="M4 6h16v1.8H4zm0 5.1h16v1.8H4zm0 5.1h10v1.8H4z"/></svg><span>Activity</span></button>
+    <button class="nav-btn" data-screen="camera"><svg viewBox="0 0 24 24"><path d="M9 4 7.5 6H4.8A1.8 1.8 0 0 0 3 7.8v10.4A1.8 1.8 0 0 0 4.8 20h14.4a1.8 1.8 0 0 0 1.8-1.8V7.8A1.8 1.8 0 0 0 19.2 6h-2.7L15 4H9Zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Zm0 1.8a2.7 2.7 0 1 0 0 5.4 2.7 2.7 0 0 0 0-5.4Z"/></svg><span>Camera</span></button>
+    <button class="nav-btn" data-screen="security"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.600-1.700 8-6 8-11V5l-8-3Zm0 2 6 2.300V11c0 3.900-2.500 7.300-6 8.800-3.500-1.500-6-4.900-6-8.800V6.300L12 4Z"/></svg><span>Security</span></button>
+    <button class="nav-btn" data-screen="settings"><svg viewBox="0 0 24 24"><path d="M4 7h9.200a3 3 0 0 0 5.600 0H20V5.200h-1.200a3 3 0 0 0-5.600 0H4V7Zm12-2a1.200 1.200 0 1 1 0 2.400A1.200 1.200 0 0 1 16 5ZM4 13h1.200a3 3 0 0 0 5.600 0H20v-1.800h-9.200a3 3 0 0 0-5.600 0H4V13Zm4-2.100a1.200 1.200 0 1 1 0 2.400 1.200 1.200 0 0 1 0-2.400ZM4 19h9.200a3 3 0 0 0 5.600 0H20v-1.800h-1.200a3 3 0 0 0-5.600 0H4V19Zm12-2.100a1.200 1.200 0 1 1 0 2.400 1.200 1.200 0 0 1 0-2.400Z"/></svg><span>Settings</span></button>
+  </nav>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <div class="gate" id="gate" hidden>
+    <div class="gate-box">
+      <h1>Pair this device</h1>
+      <p>On the laptop, open Security, choose "Add a phone" and scan the code with this device.</p>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

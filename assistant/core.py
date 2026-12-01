@@ -51,6 +51,14 @@ class Core:
         self.camera = None
         self.scheduler = None
 
+        # What the assistant is doing now: idle, listening, thinking or speaking.
+        self.state = "idle"
+
+    def set_state(self, state: str, device: str = "laptop") -> None:
+        if state != self.state:
+            self.state = state
+            self.events.publish("state", state=state, device=device)
+
     def close(self) -> None:
         if self.scheduler:
             self.scheduler.stop()

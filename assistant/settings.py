@@ -84,7 +84,7 @@ class Settings:
         return {key: self.get(key) for key in DEFAULTS}
 
     def set(self, key: str, value) -> None:
-        value = self._check(key, value)
+        value = self.check(key, value)
         self._cache[key] = value
         self._db.execute(
             "INSERT INTO settings (key, value) VALUES (?, ?) "
@@ -92,7 +92,8 @@ class Settings:
             (key, json.dumps(value)),
         )
 
-    def _check(self, key: str, value):
+    def check(self, key: str, value):
+        """Return the cleaned value, or raise SettingsError if it is not allowed."""
         if key not in DEFAULTS:
             raise SettingsError(f"Unknown setting: {key}")
         default = DEFAULTS[key]

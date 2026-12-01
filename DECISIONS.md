@@ -49,3 +49,15 @@ One line for each choice the plan left open. The plan is `full-project.md`; sect
 - In a silent room the wake spotter is not run at all (saves battery).
 - Push-to-talk is the mic button or the Space key in the app. A system-wide hotkey needs the macOS Input Monitoring permission and is left for later.
 - The stop command is "<name> stop" or "hey <name> stop" while it speaks, plus a Stop button and the Escape key in the app.
+
+## Server and app
+
+- The app is plain HTML, CSS and JavaScript with no build step. The orb is drawn on a canvas.
+- Two doors: `http://localhost:8765` for the laptop browser, and `https://<laptop-ip>:8766` for phones. Phones only allow the microphone and camera on https pages, so the phone door uses a certificate made by the laptop (the phone warns once). With Tailscale the certificate is a real one (see README).
+- "Local network or Tailscale only" is enforced in code: a request is refused unless its address is in a written-out list of private ranges (loopback, 10/8, 172.16/12, 192.168/16, link-local, Tailscale 100.64/10).
+- Requests addressed to an unknown host name are refused. This blocks web pages on the internet that try to reach the server through the browser (DNS rebinding).
+- Every API request carries a device token in the Authorization header. The laptop's own browser fetches its token from the server (only possible from the laptop itself); a phone gets its own token from a QR code that is shown once.
+- Security changes (PIN, enrolment, pairing or removing a phone, switching actions off) only work on the laptop itself. A phone can change only the AI mode, private mode, voice, language, colour and home city.
+- A request that comes through a proxy on the laptop (such as `tailscale serve`) is treated as a phone, not as the laptop.
+- On the laptop, replies are spoken by the laptop speakers. On a phone, each sentence is sent to the phone as sound and played there.
+- Turning phone access on or off needs a restart.

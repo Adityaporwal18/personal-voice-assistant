@@ -18,26 +18,30 @@ import time
 
 import numpy as np
 
-from .. import language, prompts
+from .. import prompts
 from ..types import Source
 from .io import DONE_SOUND, WAKE_SOUND, Mic, Player, loudness, to_float, tone
-from .tts import SpeechQueue
+from .respond import Responder
 from .vad import Endpointer
+
+LAPTOP = "laptop"
 
 
 class VoiceLoop:
-    def __init__(self, core, transcriber, speaker, wake=None, mic=None, player=None):
+    def __init__(self, core, transcriber, speaker, wake=None, mic=None, player=None,
+                 responder: Responder | None = None):
         self.core = core
         self.transcriber = transcriber
         self.speaker = speaker
         self.wake = wake                    # WakeListener, or None for push-to-talk only
         self.mic = mic or Mic()
         self.player = player or Player()
-        self.state = "idle"
+        self.responder = responder or Responder(core, speaker)
+        self.responder.on_stop.append(self.player.stop)
         self._running = False
         self._thread: threading.Thread | None = None
         self._talk = threading.Event()      # push-to-talk was pressed
-        self._stop_talking = threading.Event()
+        self._cancel_listen = threading.Event()
         self._follow_up = False             # listen again without the wake phrase
         self._noise = 150.0                 # how loud the quiet room is
 
@@ -58,21 +62,16 @@ class VoiceLoop:
 
     def push_to_talk(self) -> None:
         """Start listening now, without the wake phrase."""
-        if self.state in ("thinking", "speaking"):
-            self.stop_speaking()
+        if self.core.state in ("thinking", "speaking"):
+            self.responder.stop()
         self._talk.set()
 
     def stop_speaking(self) -> None:
-        """Cut the assistant off mid-sentence."""
-        self._stop_talking.set()
-        self.player.stop()
+        """Cut the assistant off mid-sentence, or stop listening."""
+        self._cancel_listen.set()
+        self.responder.stop()
 
     # --- the loop -------------------------------------------------------------
-
-    def _set_state(self, state: str) -> None:
-        if state != self.state:
-            self.state = state
-            self.core.events.publish("state", state=state)
 
     def _run(self) -> None:
         while self._running:
@@ -86,11 +85,10 @@ class VoiceLoop:
                 self.core.events.publish("error", message=f"Voice loop: {exc}")
                 time.sleep(0.5)
             finally:
-                self._set_state("idle")
+                self.core.set_state("idle", LAPTOP)
 
     def _wait_for_trigger(self) -> bool:
         """Block until the wake phrase is heard or push-to-talk is pressed."""
-        self._set_state("idle")
         if self._follow_up:
             self._follow_up = False
             return True
@@ -114,7 +112,10 @@ class VoiceLoop:
                 if quiet_frames > 12:
                     continue
                 self.wake.sensitivity = float(self.core.settings.get("wake_sensitivity"))
-                if self.wake.feed(frame) == "wake":
+                heard = self.wake.feed(frame)
+                if heard == "stop" and self.core.state != "idle":
+                    self.responder.stop()      # a typed command's reply is being spoken
+                elif heard == "wake" and self.core.state == "idle":
                     return True
         return False
 
@@ -125,9 +126,9 @@ class VoiceLoop:
         # spoken right after the wake phrase is not cut off at the start.
         threading.Thread(target=self.player.play, args=(tone(WAKE_SOUND), 24000),
                          daemon=True).start()
-        self._set_state("listening")
+        self.core.set_state("listening", LAPTOP)
         self._talk.clear()
-        self._stop_talking.clear()
+        self._cancel_listen.clear()
         endpointer = Endpointer(noise=self._noise, ignore_first=0.35)
         last_level = 0.0
         while self._running:
@@ -140,7 +141,7 @@ class VoiceLoop:
                 self.core.events.publish(
                     "level", level=min(1.0, loudness(frame) / 4000.0))
             result = endpointer.feed(frame)
-            if result == "timeout" or self._stop_talking.is_set():
+            if result == "timeout" or self._cancel_listen.is_set():
                 self.player.play(tone(DONE_SOUND), 24000)
                 return None
             if result == "done" or self._talk.is_set():
@@ -150,122 +151,53 @@ class VoiceLoop:
 
     def _handle(self, audio: np.ndarray) -> None:
         core = self.core
-        self._set_state("thinking")
+        core.set_state("thinking", LAPTOP)
         started = time.time()
-        source = Source(device="laptop", local=True)
+        source = Source(device=LAPTOP, local=True)
 
         # Voice check: a stranger's voice stops here.
         allowed, score = core.security.voice_allowed(audio, source.device)
         if not allowed:
             core.log.add("voice_check", {"score": round(score, 2)}, "blocked",
                          "voice not recognised", device=source.device)
-            core.events.publish("rejected", score=round(score, 2))
+            core.events.publish("rejected", score=round(score, 2), device=LAPTOP)
             self._speak_fixed(prompts.phrase("en", "not_verified"))
             return
 
-        text, _lang = self.transcriber.transcribe(audio, self._hint_words())
-        heard_at = time.time()
+        text, _lang = self.transcriber.transcribe(audio, hint_words(core.settings))
         if not text:
             self.player.play(tone(DONE_SOUND), 24000)
             return
         core.events.publish("heard", text=text, device=source.device)
 
-        timing = {"speech_to_text": round(heard_at - started, 2)}
-        reply = self.respond(text, source, self._play_local, timing, started)
+        timing = {"speech_to_text": round(time.time() - started, 2)}
+        reply = self.responder.respond(text, source, self.player.play, timing, started,
+                                       poll=self._poll_for_stop)
+        self.mic.drain()                      # forget the echo of our own voice
         if reply is not None and reply.pending:
             self._follow_up = True            # listen for the "yes" or "no" right away
 
-    # --- shared by the laptop loop and by phone requests -------------------------
-
-    def respond(self, text: str, source: Source, play, timing: dict | None = None,
-                started: float | None = None, watch_mic: bool = True):
-        """Ask the brain and speak its reply through "play" as it is written."""
-        core = self.core
-        timing = timing if timing is not None else {}
-        started = started or time.time()
-        self._stop_talking.clear()
-        first_sound = {}
-
-        def play_and_time(samples, rate) -> None:
-            if "at" not in first_sound:
-                first_sound["at"] = time.time()
-                timing["first_sound"] = round(first_sound["at"] - started, 2)
-                core.events.publish("timing", **timing)
-            self._set_state("speaking")
-            play(samples, rate)
-
-        speech = SpeechQueue(self.speaker, play_and_time)
-        splitter = language.SentenceSplitter(speech.say)
-        cancelled = threading.Event()
-        result = {}
-
-        def on_text(piece: str) -> None:
-            if not cancelled.is_set():
-                core.events.publish("reply_part", text=piece, device=source.device)
-                splitter.feed(piece)
-
-        def on_reset() -> None:
-            splitter.reset()
-            speech.forget_waiting()
-            core.events.publish("reply_reset", device=source.device)
-
-        def work() -> None:
-            try:
-                result["reply"] = core.brain.handle(text, source, on_text, on_reset)
-            except Exception as exc:
-                core.events.publish("error", message=f"Brain: {exc}")
-            finally:
-                splitter.flush()
-                speech.close()
-
-        worker = threading.Thread(target=work, daemon=True)
-        worker.start()
-
-        # While thinking and speaking, listen only for the stop command.
-        while worker.is_alive() or speech.busy():
-            if self._stop_talking.is_set():
-                break
-            if watch_mic:
-                frame = self.mic.read(timeout=0.1)
-                if frame is not None and self.wake and self.wake.feed(frame, stop_only=True) == "stop":
-                    self._stop_talking.set()
-            else:
-                time.sleep(0.05)
-        if self._stop_talking.is_set():
-            cancelled.set()
-            speech.cancel()
-            self.player.stop()
-            core.events.publish("stopped", device=source.device)
-        worker.join()
-        speech.wait()
-        if watch_mic:
-            self.mic.drain()                  # forget the echo of our own voice
-
-        reply = result.get("reply")
-        if reply is not None:
-            timing["total"] = round(time.time() - started, 2)
-            core.events.publish("reply", **reply.public(), device=source.device,
-                                heard=text, timing=timing)
-        return reply
-
-    # --- helpers ----------------------------------------------------------------
-
-    def _play_local(self, samples, rate) -> None:
-        self.player.play(samples, rate)
+    def _poll_for_stop(self) -> bool:
+        """Called while thinking and speaking: True if "<name> stop" was heard."""
+        frame = self.mic.read(timeout=0.1)
+        if frame is None or self.wake is None:
+            return False
+        return self.wake.feed(frame, stop_only=True) == "stop"
 
     def _speak_fixed(self, text: str) -> None:
-        self._set_state("speaking")
+        self.core.set_state("speaking", LAPTOP)
         self.core.events.publish("reply", text=text, provider="", actions=[], pending=None,
-                                 ui=None, lang="en", device="laptop", heard="", timing={})
+                                 ui=None, lang="en", device=LAPTOP, heard="", timing={},
+                                 stopped=False)
         samples, rate = self.speaker.synth(text)
         if len(samples):
             self.player.play(samples, rate)
         self.mic.drain()
 
-    def _hint_words(self) -> str:
-        """Words the speech model should expect: the name, the city, common apps."""
-        settings = self.core.settings
-        words = [settings.name, "Chrome", "YouTube", "WhatsApp", "Spotify"]
-        if settings.get("home_city"):
-            words.append(str(settings.get("home_city")))
-        return ", ".join(words)
+
+def hint_words(settings) -> str:
+    """Words the speech model should expect: the name, the city, common apps."""
+    words = [settings.name, "Chrome", "YouTube", "WhatsApp", "Spotify"]
+    if settings.get("home_city"):
+        words.append(str(settings.get("home_city")))
+    return ", ".join(words)

@@ -21,3 +21,8 @@ Two lines per build step (the steps are the build order in section 11 of the pla
 
 - Done: "Hey Assistant" detection with Vosk limited to the wake and stop phrases, custom names with no training, push-to-talk, and "<name> stop" while the assistant is speaking.
 - Tests: 172 pass. On real speech the spotter wakes on "Hey assistant" and "Hey Orion", ignores ordinary sentences, and hears "assistant stop".
+
+## Step 5: web UI
+
+- Done: FastAPI backend with token and local-network checks, a live WebSocket, and the web app: home with the animated orb and live transcript, activity, camera, security and settings screens. It installs on Android as a home-screen app.
+- Tests: 198 pass (26 for the server). The app was opened in Chrome on this laptop: all five screens render, a typed command streams its reply, and the phone-width layout has no overflow.

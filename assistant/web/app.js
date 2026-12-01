@@ -1,0 +1,957 @@
+// The web app for the Personal Voice Assistant.
+//
+// It talks to the laptop backend in two ways:
+//   - normal requests to /api/... (each one carries this device's token)
+//   - one live connection (/ws) on which the backend pushes events and sound
+
+import { Orb } from "./orb.js";
+
+const $ = (id) => document.getElementById(id);
+const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (ch) => (
+  { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+
+const store = {
+  token: null,
+  me: { id: "", name: "", local: false },
+  info: null,          // answer of /api/state
+  settings: {},
+  choices: {},
+  serverState: "idle", // what the backend says this device's request is doing
+  recording: false,    // this browser is recording the microphone
+  playing: false,      // this browser is playing a spoken reply
+  replyText: "",
+  cameraMode: "describe",
+  activityFilter: "all",
+};
+
+const orb = new Orb($("orb"));
+
+// --- talking to the backend ----------------------------------------------------
+
+async function api(path, { method = "GET", body } = {}) {
+  const headers = { Authorization: `Bearer ${store.token}` };
+  let payload = body;
+  if (body && !(body instanceof FormData) && !(body instanceof Blob)) {
+    headers["Content-Type"] = "application/json";
+    payload = JSON.stringify(body);
+  }
+  const response = await fetch(path, { method, headers, body: payload });
+  if (!response.ok) {
+    let detail = response.statusText;
+    try { detail = (await response.json()).detail || detail; } catch { /* not JSON */ }
+    const error = new Error(typeof detail === "string" ? detail : "The request failed.");
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}
+
+let toastTimer = null;
+function toast(message, bad = false) {
+  const box = $("toast");
+  box.textContent = message;
+  box.classList.toggle("bad", bad);
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, bad ? 6000 : 3500);
+}
+
+async function run(work) {
+  try { return await work(); } catch (error) { toast(error.message, true); return null; }
+}
+
+// --- start-up ----------------------------------------------------------------------
+
+async function fetchLaptopToken() {
+  try {
+    const response = await fetch("/api/local-token");
+    if (response.ok) return (await response.json()).token;
+  } catch { /* not the laptop */ }
+  return null;
+}
+
+async function start() {
+  // A phone gets its token from the pairing link: https://laptop:port/#token=...
+  const fromLink = new URLSearchParams(location.hash.slice(1)).get("token");
+  if (fromLink) {
+    localStorage.setItem("token", fromLink);
+    history.replaceState(null, "", location.pathname);
+  }
+  store.token = localStorage.getItem("token") || await fetchLaptopToken();
+  if (!store.token) { $("gate").hidden = false; return; }
+
+  try {
+    await loadState();
+  } catch (error) {
+    if (error.status !== 401) { toast(error.message, true); return; }
+    // The saved token is no longer valid. The laptop can fetch a new one.
+    localStorage.removeItem("token");
+    store.token = await fetchLaptopToken();
+    if (!store.token) { $("gate").hidden = false; return; }
+    await loadState();
+  }
+  localStorage.setItem("token", store.token);
+  connect();
+  refreshSystem();
+  setInterval(refreshSystem, 5000);
+  setInterval(tickClock, 1000);
+  tickClock();
+  if ("serviceWorker" in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+}
+
+async function loadState() {
+  store.info = await api("/api/state");
+  store.me = store.info.device;
+  store.serverState = store.me.local ? store.info.state : "idle";
+  applyIdentity(store.info.name, store.info.accent);
+  renderParts();
+  renderSecurity();
+  showPending(store.info.pending);
+  updateOrb();
+  // Controls that only work on the laptop are switched off on a phone.
+  document.querySelectorAll(".laptop-only").forEach((el) => { el.disabled = !store.me.local; });
+  document.querySelectorAll(".laptop-only-block").forEach((el) => el.classList.toggle("off", !store.me.local));
+}
+
+function applyIdentity(name, accent) {
+  document.title = name;
+  document.documentElement.dataset.accent = accent;
+  orb.refreshColor();
+  $("command-input").placeholder = store.me.local
+    ? `Type a command, or say "Hey ${name}"`
+    : "Type a command, or tap the mic";
+}
+
+// --- the live connection --------------------------------------------------------------
+
+let socket = null;
+function connect() {
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  socket = new WebSocket(`${scheme}://${location.host}/ws`);
+  socket.binaryType = "arraybuffer";
+  socket.onopen = () => socket.send(JSON.stringify({ token: store.token }));
+  socket.onmessage = (message) => {
+    if (typeof message.data === "string") onEvent(JSON.parse(message.data));
+    else queueSound(message.data);
+  };
+  socket.onclose = () => setTimeout(connect, 1500);
+}
+setInterval(() => { if (socket?.readyState === 1) socket.send("ping"); }, 25000);
+
+const mine = (event) => event.device === store.me.id;
+
+function onEvent(event) {
+  switch (event.type) {
+    case "hello":
+      if (store.me.local) { store.serverState = event.state; updateOrb(); }
+      break;
+    case "state":
+      if (mine(event)) { store.serverState = event.state; updateOrb(); }
+      break;
+    case "level":
+      if (store.serverState === "listening") orb.setLevel(event.level);
+      break;
+    case "heard":
+      if (mine(event)) beginExchange(event.text);
+      break;
+    case "reply_part":
+      if (mine(event)) appendReply(event.text);
+      break;
+    case "reply_reset":
+      if (mine(event)) { store.replyText = ""; $("t-reply").textContent = ""; }
+      break;
+    case "action":
+      break;   // chips are drawn from the final reply
+    case "reply":
+      if (mine(event)) finishExchange(event);
+      break;
+    case "stopped":
+      if (mine(event)) $("t-reply").classList.remove("streaming");
+      break;
+    case "rejected":
+      if (mine(event)) notice("I did not recognise your voice. Open Security and type your PIN to continue.");
+      break;
+    case "reminder":
+      toast(event.text);
+      notice(event.text);
+      break;
+    case "status":
+      if (store.info) { store.info.parts = event; renderParts(); }
+      break;
+    case "settings":
+      applyIdentity(event.name, event.accent);
+      $("p-mode").textContent = event.mode;
+      break;
+    case "error":
+      toast(event.message, true);
+      break;
+  }
+}
+
+// --- home: transcript ----------------------------------------------------------------------
+
+function beginExchange(heard) {
+  $("t-heard").textContent = heard;
+  $("t-reply").textContent = "";
+  $("t-reply").classList.add("streaming");
+  $("t-actions").innerHTML = "";
+  $("t-notice").hidden = true;
+  $("t-confirm").hidden = true;
+  store.replyText = "";
+}
+
+function appendReply(piece) {
+  store.replyText += piece;
+  $("t-reply").textContent = store.replyText;
+  $("t-reply").classList.add("streaming");
+}
+
+function chipsHtml(actions) {
+  return (actions || []).map((action) => (
+    `<span class="chip ${esc(action.status)}" title="${esc(action.message)}">`
+    + `${esc(action.action.replaceAll("_", " "))} · ${esc(action.status)}</span>`)).join("");
+}
+
+function finishExchange(reply) {
+  if (reply.heard !== undefined && reply.heard !== "" ) $("t-heard").textContent = reply.heard;
+  $("t-reply").textContent = reply.text || "";
+  $("t-reply").classList.remove("streaming");
+  $("t-actions").innerHTML = chipsHtml(reply.actions);
+  showPending(reply.pending);
+  if (reply.provider) $("p-provider").textContent = reply.provider;
+  if (reply.ui?.screen === "camera") {
+    showScreen("camera");
+    if (reply.ui.question) $("camera-question").value = reply.ui.question;
+    if (reply.ui.mode) setCameraMode(reply.ui.mode);
+  }
+  if (reply.ui?.need_pin) notice("Open Security and type your PIN, then ask again.");
+}
+
+function showPending(pending) {
+  const waiting = pending && pending.device === store.me.id;
+  $("t-confirm").hidden = !waiting;
+  if (waiting) $("t-confirm-text").textContent = `Should I ${pending.what}?`;
+}
+
+function notice(text) {
+  $("t-notice").textContent = text;
+  $("t-notice").hidden = !text;
+}
+
+// --- home: the orb state ---------------------------------------------------------------------
+
+function currentState() {
+  if (store.recording) return "listening";
+  if (store.playing) return "speaking";
+  return store.serverState;
+}
+
+function updateOrb() {
+  const state = currentState();
+  orb.setState(state);
+  const name = store.info?.name || "Assistant";
+  const parts = store.info?.parts || {};
+  const wakeWorks = store.me.local && parts.wake && parts.microphone;
+  const idleLine = wakeWorks ? `Say "Hey ${name}"` : "Tap the orb to talk";
+  $("state-line").textContent = {
+    idle: store.info?.parts?.loading ? "Loading the voice models" : idleLine,
+    listening: "Listening",
+    thinking: "Thinking",
+    speaking: "Speaking",
+  }[state];
+  $("stop-button").hidden = state === "idle";
+  $("mic-button").classList.toggle("live", state === "listening");
+}
+
+// --- home: talking ---------------------------------------------------------------------------
+
+let audioContext = null;
+function getAudioContext() {
+  audioContext ??= new (window.AudioContext || window.webkitAudioContext)();
+  if (audioContext.state === "suspended") audioContext.resume();
+  return audioContext;
+}
+
+function beep(frequencies = [660, 880]) {
+  const context = getAudioContext();
+  frequencies.forEach((frequency, index) => {
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    const at = context.currentTime + index * 0.09;
+    oscillator.frequency.value = frequency;
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.16, at + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.09);
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start(at);
+    oscillator.stop(at + 0.1);
+  });
+}
+
+async function talk() {
+  const state = currentState();
+  if (state === "thinking" || state === "speaking") { await stopEverything(); return; }
+  if (store.recording) { stopRecording(); return; }
+  // On the laptop, the backend listens with the laptop microphone.
+  if (store.me.local && store.info?.parts?.microphone) {
+    await run(() => api("/api/talk", { method: "POST" }));
+    return;
+  }
+  await startRecording();
+}
+
+// Recording in the browser (used on a phone).
+const recorder = { media: null, stream: null, chunks: [], analyser: null, timer: null, cancelled: false };
+
+async function startRecording() {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    toast("This browser cannot use the microphone on this page. Open the https link from the Security screen.", true);
+    return;
+  }
+  try {
+    recorder.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+    });
+  } catch {
+    toast("Allow the microphone for this page, then try again.", true);
+    return;
+  }
+  stopSound();
+  beep();
+  const context = getAudioContext();
+  recorder.analyser = context.createAnalyser();
+  recorder.analyser.fftSize = 1024;
+  context.createMediaStreamSource(recorder.stream).connect(recorder.analyser);
+  recorder.chunks = [];
+  recorder.cancelled = false;
+  recorder.media = new MediaRecorder(recorder.stream);
+  recorder.media.ondataavailable = (event) => { if (event.data.size) recorder.chunks.push(event.data); };
+  recorder.media.onstop = uploadRecording;
+  recorder.media.start();
+  store.recording = true;
+  updateOrb();
+
+  // Watch the level: move the orb, and stop after a pause in speech.
+  const samples = new Float32Array(recorder.analyser.fftSize);
+  const began = performance.now();
+  let spoke = false;
+  let lastLoud = began;
+  recorder.timer = setInterval(() => {
+    recorder.analyser.getFloatTimeDomainData(samples);
+    let sum = 0;
+    for (const value of samples) sum += value * value;
+    const level = Math.sqrt(sum / samples.length);
+    orb.setLevel(Math.min(1, level * 9));
+    const now = performance.now();
+    if (level > 0.025) { spoke = true; lastLoud = now; }
+    const silentFor = now - lastLoud;
+    if ((spoke && silentFor > 1100) || now - began > 15000) stopRecording();
+    else if (!spoke && now - began > 6000) { recorder.cancelled = true; stopRecording(); }
+  }, 60);
+}
+
+function stopRecording() {
+  clearInterval(recorder.timer);
+  if (recorder.media?.state === "recording") recorder.media.stop();
+  recorder.stream?.getTracks().forEach((track) => track.stop());
+  store.recording = false;
+  updateOrb();
+}
+
+async function uploadRecording() {
+  if (recorder.cancelled || !recorder.chunks.length) return;
+  const blob = new Blob(recorder.chunks, { type: recorder.media.mimeType || "audio/webm" });
+  store.serverState = "thinking";
+  updateOrb();
+  const result = await run(() => api("/api/audio", { method: "POST", body: blob }));
+  if (!result || !result.heard) {
+    store.serverState = "idle";
+    updateOrb();
+    if (result?.rejected) notice(result.text);
+    else if (result) notice("I did not catch that. Tap the orb and try again.");
+  }
+}
+
+// Spoken replies sent to this device arrive as sound and are played in order.
+const soundQueue = [];
+let soundSource = null;
+let soundAnalyser = null;
+let soundTimer = null;
+
+function queueSound(data) {
+  soundQueue.push(data);
+  if (!store.playing) playNextSound();
+}
+
+async function playNextSound() {
+  const data = soundQueue.shift();
+  if (!data) {
+    store.playing = false;
+    clearInterval(soundTimer);
+    updateOrb();
+    return;
+  }
+  store.playing = true;
+  updateOrb();
+  try {
+    const context = getAudioContext();
+    const buffer = await context.decodeAudioData(data);
+    soundAnalyser ??= context.createAnalyser();
+    soundSource = context.createBufferSource();
+    soundSource.buffer = buffer;
+    soundSource.connect(soundAnalyser).connect(context.destination);
+    soundSource.onended = playNextSound;
+    soundSource.start();
+    const samples = new Float32Array(soundAnalyser.fftSize);
+    clearInterval(soundTimer);
+    soundTimer = setInterval(() => {
+      soundAnalyser.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const value of samples) sum += value * value;
+      orb.setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 6));
+    }, 60);
+  } catch {
+    playNextSound();
+  }
+}
+
+function stopSound() {
+  soundQueue.length = 0;
+  if (soundSource) { soundSource.onended = null; try { soundSource.stop(); } catch { /* already stopped */ } }
+  clearInterval(soundTimer);
+  store.playing = false;
+}
+
+async function stopEverything() {
+  stopSound();
+  if (store.recording) { recorder.cancelled = true; stopRecording(); }
+  $("t-reply").classList.remove("streaming");
+  await run(() => api("/api/stop", { method: "POST" }));
+  updateOrb();
+}
+
+async function sendCommand(text) {
+  if (!store.me.local) getAudioContext();   // lets the phone play the spoken reply
+  const reply = await run(() => api("/api/command", { method: "POST", body: { text } }));
+  // If the live connection is down, show the answer from the request itself.
+  if (reply && socket?.readyState !== 1) finishExchange({ ...reply, heard: text });
+}
+
+$("command-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const input = $("command-input");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  sendCommand(text);
+});
+$("mic-button").addEventListener("click", talk);
+$("orb-button").addEventListener("click", talk);
+$("stop-button").addEventListener("click", stopEverything);
+$("confirm-yes").addEventListener("click", () => answerQuestion(true));
+$("confirm-no").addEventListener("click", () => answerQuestion(false));
+
+async function answerQuestion(yes) {
+  $("t-confirm").hidden = true;
+  await run(() => api("/api/confirm", { method: "POST", body: { yes } }));
+}
+
+document.addEventListener("keydown", (event) => {
+  const typing = ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(event.target.tagName);
+  if (event.code === "Space" && !typing && activeScreen() === "home") { event.preventDefault(); talk(); }
+  if (event.key === "Escape") stopEverything();
+});
+
+// --- edge panels ---------------------------------------------------------------------------------
+
+function tickClock() {
+  const now = new Date();
+  $("p-time").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  $("p-date").textContent = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+}
+
+function setMeter(id, percent, label) {
+  $(id).textContent = label ?? `${percent}%`;
+  $(`${id}-bar`).style.width = `${Math.max(0, Math.min(100, percent))}%`;
+}
+
+async function refreshSystem() {
+  let system;
+  try { system = await api("/api/system"); } catch { return; }
+  if (system.battery) setMeter("p-battery", system.battery.percent,
+    `${system.battery.percent}%${system.battery.charging ? " charging" : ""}`);
+  else setMeter("p-battery", 0, "none");
+  setMeter("p-cpu", system.cpu);
+  setMeter("p-mem", system.memory);
+  $("p-net").textContent = system.online ? "Online" : "Offline";
+  $("p-net-dot").className = `dot ${system.online ? "on" : "bad"}`;
+  $("p-mode").textContent = system.mode;
+  if (system.last_provider) $("p-provider").textContent = system.last_provider;
+}
+
+function setDot(id, on, label) {
+  $(`${id}-dot`).className = `dot ${on ? "on" : ""}`;
+  $(id).textContent = label;
+}
+
+function renderParts() {
+  const parts = store.info?.parts || {};
+  const security = store.info?.security || {};
+  setDot("p-mic", parts.microphone, parts.microphone ? "Microphone on" : "Microphone off");
+  setDot("p-wake", parts.wake && store.settings.wake_enabled !== false,
+    parts.wake ? "Wake phrase ready" : "Wake phrase off");
+  setDot("p-lock", security.voice_enrolled && security.voice_lock,
+    security.voice_enrolled ? "Voice lock on" : "Voice lock not set");
+  updateOrb();
+
+  // Tell the user plainly when something they need is missing.
+  const providers = store.info?.providers || [];
+  const usable = providers.some((p) => p.in_mode && p.configured);
+  const problems = Object.entries(parts.problems || {});
+  if (!parts.loading && !usable) {
+    notice("No AI service is set up for this mode. Add your keys to the .env file (see the README), then restart.");
+  } else if (!parts.loading && problems.length && store.me.local) {
+    notice(`Not ready: ${problems.map(([part]) => part.replace("_", " ")).join(", ")}. Run "python -m assistant setup".`);
+  }
+}
+
+// --- screens ----------------------------------------------------------------------------------------
+
+const activeScreen = () => document.querySelector(".screen.active").id.replace("screen-", "");
+
+function showScreen(name) {
+  document.querySelectorAll(".screen").forEach((el) => el.classList.toggle("active", el.id === `screen-${name}`));
+  document.querySelectorAll(".nav-btn").forEach((el) => el.classList.toggle("active", el.dataset.screen === name));
+  if (name !== "camera") stopCamera();
+  if (name === "activity") loadActivity();
+  if (name === "security") loadSecurity();
+  if (name === "settings") loadSettings();
+}
+document.querySelectorAll(".nav-btn").forEach((button) => {
+  button.addEventListener("click", () => showScreen(button.dataset.screen));
+});
+
+// --- activity ------------------------------------------------------------------------------------------
+
+const timeText = (seconds) => new Date(seconds * 1000).toLocaleString([], {
+  day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+async function loadActivity() {
+  const data = await run(() => api("/api/activity"));
+  if (!data) return;
+  store.activity = data;
+  renderActivity();
+}
+
+function renderActivity() {
+  const { turns, actions, devices } = store.activity;
+  // Pair each thing the user said with the reply and the actions that followed.
+  const exchanges = [];
+  turns.forEach((turn, index) => {
+    if (turn.role !== "user") return;
+    const next = turns.slice(index + 1).find((t) => t.role === "user" && t.device === turn.device);
+    const end = next ? next.ts : Infinity;
+    const reply = turns.slice(index + 1).find((t) => t.role === "assistant" && t.device === turn.device && t.ts <= end);
+    exchanges.push({
+      ts: turn.ts, said: turn.text, reply: reply?.text || "", provider: reply?.provider || "",
+      device: devices[turn.device] || turn.device,
+      actions: actions.filter((a) => a.device === turn.device && a.ts >= turn.ts - 0.5 && a.ts < end)
+        .sort((a, b) => a.ts - b.ts),
+    });
+  });
+  const filter = store.activityFilter;
+  const shown = exchanges.reverse().filter((item) => (
+    filter === "all" || item.actions.some((a) => a.status === filter)));
+  $("timeline").innerHTML = shown.length ? shown.map((item) => `
+    <li>
+      <div class="when">${esc(timeText(item.ts))} · ${esc(item.device)}${item.provider ? ` · ${esc(item.provider)}` : ""}</div>
+      <div class="said">${esc(item.said)}</div>
+      <div class="answer">${esc(item.reply)}</div>
+      <div class="chips">${chipsHtml(item.actions.map((a) => ({ action: a.action, status: a.status, message: a.detail })))}</div>
+    </li>`).join("") : '<li class="empty">Nothing here yet. Ask the assistant something.</li>';
+}
+
+$("activity-filters").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-filter]");
+  if (!button) return;
+  store.activityFilter = button.dataset.filter;
+  document.querySelectorAll("#activity-filters .chip-btn").forEach((el) => el.classList.toggle("active", el === button));
+  renderActivity();
+});
+
+// --- camera ---------------------------------------------------------------------------------------------
+
+let cameraStream = null;
+
+async function startCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    toast("The live camera needs the https link. You can still choose a photo.", true);
+    return;
+  }
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment", width: { ideal: 1280 } }, audio: false });
+  } catch {
+    toast("Allow the camera for this page, then try again.", true);
+    return;
+  }
+  const video = $("camera-video");
+  video.srcObject = cameraStream;
+  await video.play();
+  $("camera-empty").hidden = true;
+  resetCameraShot();
+}
+
+function stopCamera() {
+  cameraStream?.getTracks().forEach((track) => track.stop());
+  cameraStream = null;
+  $("camera-video").srcObject = null;
+  $("camera-empty").hidden = false;
+  resetCameraShot();
+}
+
+function resetCameraShot() {
+  $("camera-still").hidden = true;
+  $("camera-answer").hidden = true;
+  $("camera-again").hidden = true;
+  $("camera-capture").disabled = false;
+}
+
+function setCameraMode(mode) {
+  store.cameraMode = mode;
+  document.querySelectorAll("#camera-modes .chip-btn").forEach((el) => el.classList.toggle("active", el.dataset.mode === mode));
+}
+
+// Shrink a picture to at most 1280 pixels on the long side and return a JPEG.
+function toJpeg(source, width, height) {
+  const scale = Math.min(1, 1280 / Math.max(width, height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+}
+
+async function askAboutPhoto(blob) {
+  const still = $("camera-still");
+  still.src = URL.createObjectURL(blob);
+  still.hidden = false;
+  $("camera-empty").hidden = true;
+  const answer = $("camera-answer");
+  answer.textContent = "Looking";
+  answer.hidden = false;
+  $("camera-capture").disabled = true;
+  if (!store.me.local) getAudioContext();
+  const form = new FormData();
+  form.append("image", blob, "photo.jpg");
+  form.append("question", $("camera-question").value.trim());
+  form.append("mode", store.cameraMode);
+  const result = await run(() => api("/api/vision", { method: "POST", body: form }));
+  answer.textContent = result ? result.text : "I could not look at that photo.";
+  $("camera-again").hidden = false;
+  $("camera-capture").disabled = false;
+}
+
+$("camera-start").addEventListener("click", startCamera);
+$("camera-again").addEventListener("click", () => { resetCameraShot(); if (!cameraStream) $("camera-empty").hidden = false; });
+$("camera-modes").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-mode]");
+  if (button) setCameraMode(button.dataset.mode);
+});
+$("camera-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const video = $("camera-video");
+  if (!cameraStream || !video.videoWidth) { toast("Turn the camera on, or choose a photo."); return; }
+  askAboutPhoto(await toJpeg(video, video.videoWidth, video.videoHeight));
+});
+$("camera-file").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  const bitmap = await createImageBitmap(file);
+  askAboutPhoto(await toJpeg(bitmap, bitmap.width, bitmap.height));
+});
+
+// --- security ----------------------------------------------------------------------------------------------
+
+const VOICE_SENTENCES = [
+  "Hey Assistant, what is the weather today?",
+  "Open Chrome and play my favourite song.",
+  "Aaj mera din kaisa rahega, batao.",
+  "Set a reminder for six in the evening.",
+  "Mera resume dhundho aur khol do.",
+];
+let voiceCount = 0;
+let faceCount = 0;
+
+function setTag(id, on, onText, offText) {
+  $(id).textContent = on ? onText : offText;
+  $(id).classList.toggle("on", !!on);
+}
+
+function steps(id, done, total) {
+  $(id).innerHTML = Array.from({ length: total }, (_, i) => `<i class="${i < done ? "done" : ""}"></i>`).join("");
+}
+
+function renderSecurity() {
+  const security = store.info?.security || {};
+  setTag("voice-tag", security.voice_enrolled && security.voice_lock,
+    "on", security.voice_enrolled ? "saved, switched off" : "not set up");
+  setTag("face-tag", security.face_enrolled && security.face_unlock,
+    "on", security.face_enrolled ? "saved, switched off" : "not set up");
+  setTag("pin-tag", security.pin_set, security.unlocked ? "unlocked" : "set", "not set");
+  setTag("private-tag", store.info?.private_mode, "on", "off");
+  $("set-voice_lock").checked = !!security.voice_lock;
+  $("set-face_unlock").checked = !!security.face_unlock;
+  $("set-private_mode").checked = !!store.info?.private_mode;
+  $("pin-current").hidden = !security.pin_set;
+  steps("voice-steps", voiceCount, VOICE_SENTENCES.length);
+  steps("face-steps", security.face_enrolled ? 3 : faceCount, 3);
+}
+
+async function loadSecurity() {
+  await run(async () => {
+    store.info = await api("/api/state");
+    renderSecurity();
+    const [devices, activity] = await Promise.all([api("/api/security/devices"), api("/api/activity")]);
+    renderDevices(devices);
+    $("log-body").innerHTML = activity.actions.map((row) => `
+      <tr>
+        <td>${esc(timeText(row.ts))}</td>
+        <td>${esc(row.action.replaceAll("_", " "))}</td>
+        <td class="status-${esc(row.status)}">${esc(row.status)}</td>
+        <td>${esc(row.detail)}</td>
+        <td>${esc(activity.devices[row.device] || row.device || "")}</td>
+      </tr>`).join("") || '<tr><td colspan="5" class="empty">No actions yet.</td></tr>';
+  });
+}
+
+function renderDevices(data) {
+  const rows = [`<li><span class="dot on"></span><span class="grow">Laptop<small>This computer</small></span></li>`];
+  for (const device of data.devices) {
+    const seen = device.last_seen ? `last used ${timeText(device.last_seen)}` : "never used";
+    rows.push(`<li>
+      <span class="dot ${device.online ? "on" : ""}"></span>
+      <span class="grow">${esc(device.name)}<small>${device.online ? "connected now" : esc(seen)}</small></span>
+      ${store.me.local ? `<button class="btn" data-remove="${esc(device.id)}">Remove</button>` : ""}
+    </li>`);
+  }
+  if (!data.phone_access) rows.push('<li><span class="grow"><small>Phone access is switched off in Settings.</small></span></li>');
+  $("device-list").innerHTML = rows.join("");
+}
+
+$("device-list").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-remove]");
+  if (!button) return;
+  await run(() => api(`/api/security/devices/${button.dataset.remove}`, { method: "DELETE" }));
+  loadSecurity();
+});
+
+$("pair-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = $("pair-name").value.trim() || "Phone";
+  const result = await run(() => api("/api/security/devices", { method: "POST", body: { name } }));
+  if (!result) return;
+  $("pair-name").value = "";
+  const box = $("pair-result");
+  box.innerHTML = `${result.qr}<div>
+    <p>Scan this with the phone camera. The phone and the laptop must be on the same Wi-Fi (or on Tailscale).</p>
+    <p class="hint">The first time, the phone warns about the certificate because it is made by this laptop. Choose "Advanced", then "Proceed". This code is shown only once.</p>
+    ${result.links.map((link) => `<code>${esc(link)}</code>`).join("<br>")}
+  </div>`;
+  box.hidden = false;
+  loadSecurity();
+});
+
+$("voice-record").addEventListener("click", async () => {
+  const button = $("voice-record");
+  $("voice-enrol").hidden = false;
+  $("voice-sentence").textContent = VOICE_SENTENCES[voiceCount % VOICE_SENTENCES.length];
+  button.disabled = true;
+  button.textContent = "Recording for 4 seconds, speak now";
+  const result = await run(() => api("/api/security/voice/sample", { method: "POST" }));
+  button.disabled = false;
+  button.textContent = "Record a sample";
+  if (!result) return;
+  voiceCount = result.count;
+  steps("voice-steps", voiceCount, result.needed);
+  if (voiceCount >= result.needed) {
+    const saved = await run(() => api("/api/security/voice/finish", { method: "POST" }));
+    if (saved) {
+      voiceCount = 0;
+      $("voice-enrol").hidden = true;
+      toast("Your voice print is saved. The voice lock is on.");
+      loadSecurity();
+    }
+  } else {
+    $("voice-sentence").textContent = VOICE_SENTENCES[voiceCount];
+  }
+});
+
+$("voice-clear").addEventListener("click", async () => {
+  voiceCount = 0;
+  if (await run(() => api("/api/security/voice", { method: "DELETE" }))) { toast("Voice print removed."); loadSecurity(); }
+});
+
+$("face-capture").addEventListener("click", async () => {
+  const button = $("face-capture");
+  button.disabled = true;
+  button.textContent = "Look at the camera";
+  const result = await run(() => api("/api/security/face/sample", { method: "POST" }));
+  button.disabled = false;
+  button.textContent = "Take a photo";
+  if (!result) return;
+  faceCount = result.count;
+  toast(result.count >= result.needed ? "Face unlock is ready." : `Photo ${result.count} of ${result.needed} saved. Turn your head a little and take another.`);
+  loadSecurity();
+});
+
+$("face-clear").addEventListener("click", async () => {
+  faceCount = 0;
+  if (await run(() => api("/api/security/face", { method: "DELETE" }))) { toast("Face data removed."); loadSecurity(); }
+});
+
+$("unlock-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const result = await run(() => api("/api/security/unlock", { method: "POST", body: { pin: $("unlock-pin").value } }));
+  $("unlock-pin").value = "";
+  if (result) { toast(result.message, !result.ok); loadSecurity(); }
+});
+
+$("pin-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const body = { pin: $("pin-new").value, current: $("pin-current").value };
+  const result = await run(() => api("/api/security/pin", { method: "POST", body }));
+  $("pin-new").value = "";
+  $("pin-current").value = "";
+  if (result) { toast("PIN saved."); loadSecurity(); }
+});
+
+// --- settings --------------------------------------------------------------------------------------------------
+
+const MODE_HINTS = {
+  auto: "Claude answers first. If it fails, Gemini, then Groq, then the offline model take over.",
+  paid: "Only Claude is used. If it cannot answer, nothing else is tried.",
+  free: "Claude is never called, so nothing is spent. Gemini, then Groq, then the offline model answer. More actions are read back before they run.",
+  offline: "Only the offline model on this laptop is used. No internet is needed.",
+};
+
+async function saveSetting(key, value) {
+  const result = await run(() => api("/api/settings", { method: "PUT", body: { [key]: value } }));
+  if (!result) { loadSettings(); return null; }
+  store.settings = result.settings;
+  if (key === "accent" || key === "assistant_name") {
+    applyIdentity(result.settings.assistant_name, result.settings.accent);
+    if (store.info) store.info.name = result.settings.assistant_name;
+  }
+  return result;
+}
+
+async function loadSettings() {
+  await run(async () => {
+    const [data, actions, info] = await Promise.all([api("/api/settings"), api("/api/actions"), api("/api/state")]);
+    store.settings = data.settings;
+    store.choices = data.choices;
+    store.info = info;
+    const settings = data.settings;
+
+    $("set-assistant_name").value = settings.assistant_name;
+    $("set-home_city").value = settings.home_city;
+    $("set-voice_speed").value = settings.voice_speed;
+    $("set-wake_sensitivity").value = settings.wake_sensitivity;
+    $("set-wake_enabled").checked = settings.wake_enabled;
+    $("set-phone_access").checked = settings.phone_access;
+    for (const key of ["voice_en", "voice_hi"]) {
+      $(`set-${key}`).innerHTML = data.choices[key].map((voice) => (
+        `<option value="${esc(voice)}" ${voice === settings[key] ? "selected" : ""}>${esc(voiceLabel(voice))}</option>`)).join("");
+    }
+    document.querySelectorAll(".segmented").forEach((group) => {
+      group.querySelectorAll("button").forEach((button) => {
+        button.classList.toggle("active", button.dataset.value === settings[group.dataset.setting]);
+      });
+    });
+    $("mode-hint").textContent = MODE_HINTS[settings.ai_mode];
+    nameHint(info.parts?.wake_unknown_words || []);
+
+    $("provider-list").innerHTML = info.providers.map((provider) => {
+      const status = !provider.configured ? "not set up" : provider.resting ? "resting after an error" : "ready";
+      return `<li>
+        <span class="dot ${provider.configured && !provider.resting ? "on" : ""}"></span>
+        <span class="grow">${esc(provider.label)}<small>${esc(status)}${provider.in_mode ? "" : " · not used in this mode"}${provider.last_error ? ` · ${esc(provider.last_error)}` : ""}</small></span>
+      </li>`;
+    }).join("");
+
+    const groups = {};
+    for (const action of actions) (groups[action.group] ??= []).push(action);
+    $("action-groups").innerHTML = Object.entries(groups).map(([group, list]) => `
+      <div class="action-group"><h3>${esc(group)}</h3>
+      ${list.map((action) => `
+        <div class="action-row">
+          <div><code>${esc(action.name.replaceAll("_", " "))}</code>
+          <small>${esc(action.description)}${action.asks === "never" ? "" : ` Asks first: ${esc(action.asks)}.`}</small></div>
+          <label class="switch"><input type="checkbox" data-action="${esc(action.name)}" ${action.enabled ? "checked" : ""} ${store.me.local ? "" : "disabled"}><span></span></label>
+        </div>`).join("")}
+      </div>`).join("");
+
+    const hw = info.hardware;
+    $("hardware-line").textContent = `${hw.os} ${hw.os_version}, ${hw.cpu}, ${hw.cores} cores, ${hw.ram_gb} GB RAM. `
+      + `Speech model: Whisper ${info.recommended.stt_model}. Voice: Kokoro. Version ${info.version}.`;
+  });
+}
+
+function voiceLabel(voice) {
+  const kinds = { af: "American woman", am: "American man", bf: "British woman", bm: "British man", hf: "Hindi woman", hm: "Hindi man" };
+  const name = voice.slice(3);
+  return `${name[0].toUpperCase()}${name.slice(1)} (${kinds[voice.slice(0, 2)] || "voice"})`;
+}
+
+function nameHint(unknownWords) {
+  const name = store.settings.assistant_name || "Assistant";
+  $("name-hint").textContent = unknownWords.length
+    ? `The wake phrase cannot recognise "${unknownWords.join(" ")}". Say "Hey Assistant" or use push-to-talk, or pick a name made of common English words.`
+    : `The wake phrase is "Hey ${name}".${name.toLowerCase() === "assistant" ? "" : ' "Hey Assistant" also keeps working.'}`;
+}
+
+$("save-name").addEventListener("click", async () => {
+  const result = await saveSetting("assistant_name", $("set-assistant_name").value.trim());
+  if (result) { nameHint(result.wake_unknown_words); toast(`Hello, I am ${result.settings.assistant_name} now.`); updateOrb(); }
+});
+$("save-city").addEventListener("click", async () => {
+  if (await saveSetting("home_city", $("set-home_city").value.trim())) toast("Home city saved.");
+});
+
+document.querySelectorAll(".segmented").forEach((group) => {
+  group.addEventListener("click", async (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const result = await saveSetting(group.dataset.setting, button.dataset.value);
+    if (!result) return;
+    group.querySelectorAll("button").forEach((el) => el.classList.toggle("active", el === button));
+    if (group.dataset.setting === "ai_mode") { $("mode-hint").textContent = MODE_HINTS[button.dataset.value]; loadSettings(); }
+  });
+});
+
+for (const key of ["voice_en", "voice_hi"]) {
+  $(`set-${key}`).addEventListener("change", (event) => saveSetting(key, event.target.value));
+}
+for (const key of ["voice_speed", "wake_sensitivity"]) {
+  $(`set-${key}`).addEventListener("change", (event) => saveSetting(key, Number(event.target.value)));
+}
+for (const key of ["wake_enabled", "phone_access", "voice_lock", "face_unlock", "private_mode"]) {
+  $(`set-${key}`).addEventListener("change", async (event) => {
+    const result = await saveSetting(key, event.target.checked);
+    if (result && ["voice_lock", "face_unlock", "private_mode"].includes(key)) loadSecurity();
+    if (result && key === "phone_access") toast("Restart the assistant for this to take effect.");
+  });
+}
+
+$("action-groups").addEventListener("change", async (event) => {
+  if (!event.target.dataset.action) return;
+  const disabled = [...document.querySelectorAll("#action-groups input[data-action]")]
+    .filter((input) => !input.checked).map((input) => input.dataset.action);
+  await saveSetting("disabled_actions", disabled);
+});
+
+start();

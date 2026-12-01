@@ -4,7 +4,7 @@ Importing this package fills REGISTRY. To add an action, write a function with
 the @action decorator in one of the files below. Nothing else is needed.
 """
 
-from . import apps, files, web  # noqa: F401  (imported so the actions register)
+from . import apps, control, files, web  # noqa: F401  (imported so the actions register)
 from .registry import REGISTRY, Action, ActionError, ActionResult, action
 
 __all__ = ["REGISTRY", "Action", "ActionError", "ActionResult", "action"]

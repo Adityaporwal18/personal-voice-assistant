@@ -80,6 +80,16 @@ class Player:
         self._stop.set()
 
 
+def record_clip(seconds: float) -> np.ndarray:
+    """Record a short clip from the microphone (used for voice enrolment)."""
+    import sounddevice as sd
+
+    clip = sd.rec(int(seconds * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1,
+                  dtype="int16")
+    sd.wait()
+    return to_float(clip[:, 0])
+
+
 def to_float(frames: np.ndarray) -> np.ndarray:
     """16-bit samples to floats between -1 and 1."""
     return frames.astype(np.float32) / 32768.0
