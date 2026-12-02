@@ -190,6 +190,17 @@ The Home screen shows which service answered. Free models pick the wrong action 
 
 Providers retire models often. If a service stops answering, check its model name in `.env`.
 
+### When your Claude plan ends
+
+The assistant keeps working. In Auto mode a failing Claude is skipped and Gemini answers. It is still better to switch to **Free only** (in Settings, or say "switch to free mode"), so Claude is not tried at all. Do not choose Paid only: that mode has only Claude.
+
+What to expect, measured on 2 December 2026 with Claude switched off:
+
+- **Gemini** is the main free brain. When it has room it is fast: 24 commands in a row in 31 seconds, all correct, and a spoken command got its first sound about 2.3 seconds after the last word. At busy hours it answers "high demand" for minutes at a time (seen in the evening). The next two then take over, and replies are slower.
+- **Groq** is a small backup. Its free limit (8,000 tokens a minute) is enough for about two commands a minute.
+- **The offline model** answers when both are busy or there is no internet: usually the right action, but 4 to 11 seconds per reply, and about 30 seconds for the first one.
+- **Speech to text and the voice** never used Claude.
+
 ## Use it from your Android phone
 
 The laptop does all the work. The phone is a remote: it records your voice and plays the reply.

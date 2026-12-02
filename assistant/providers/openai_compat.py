@@ -8,10 +8,44 @@ from __future__ import annotations
 
 import base64
 import json
+import re
+import time
 
 import httpx
 
 from .base import Decision, OnText, Provider, ProviderError, ToolCall, strict_schema
+
+# No piece of an answer for this long means the service is stuck. A normal
+# answer starts within a second or two, so waiting longer only delays the
+# next service in line. (It was 40 seconds: a stuck Gemini meant 40 seconds
+# of silence.)
+STALL_SECONDS = 12.0
+# A "too many requests" answer that clears within this time is waited out and
+# asked again, instead of giving up on the service.
+SHORT_WAIT = 2.5
+
+_WAIT_PHRASE = re.compile(r"(?:try again|retry) in\s+([0-9hms.]+)", re.IGNORECASE)
+_WAIT_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
+_WAIT_UNITS = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
+
+
+def wait_hint(body: str, headers=None) -> float | None:
+    """How long a service asks us to wait after "too many requests".
+
+    Read from the Retry-After header, or from words such as "Please try again
+    in 1.065s" (Groq) and "Please retry in 23.7s" (Gemini). None if not said.
+    """
+    # The words are exact ("1.065s"); the header is rounded up to whole seconds.
+    found = _WAIT_PHRASE.search(body or "")
+    parts = _WAIT_PART.findall(found.group(1).rstrip(".")) if found else []
+    if parts:
+        return sum(float(number) * _WAIT_UNITS[unit] for number, unit in parts)
+    if headers is not None:
+        try:
+            return max(0.0, float((headers.get("retry-after") or "").strip()))
+        except ValueError:
+            pass
+    return None
 
 
 class OpenAICompatProvider(Provider):
@@ -36,20 +70,35 @@ class OpenAICompatProvider(Provider):
     # --- one streamed request ---------------------------------------------
 
     def _chat(self, payload: dict, on_text: OnText | None) -> tuple[str, list[ToolCall]]:
-        """Send a chat request. Returns (text, tool calls)."""
+        """Send a chat request. Returns (text, tool calls).
+
+        "Too many requests, try again in a second" is waited out once: the
+        free limits count per minute, and a second later there is room again.
+        """
+        try:
+            return self._chat_once(payload, on_text)
+        except ProviderError as exc:
+            wait = exc.retry_after
+            if exc.kind != "quota" or wait is None or wait > SHORT_WAIT:
+                raise
+            time.sleep(wait + 0.15)
+            return self._chat_once(payload, on_text)
+
+    def _chat_once(self, payload: dict, on_text: OnText | None) -> tuple[str, list[ToolCall]]:
         payload = {**payload, "stream": True}
         headers = {"Authorization": f"Bearer {self.api_key()}"}
         text_parts: list[str] = []
         slots: dict[int, dict] = {}   # tool calls arrive in pieces
 
         try:
-            with httpx.Client(timeout=httpx.Timeout(40.0, connect=4.0),
+            with httpx.Client(timeout=httpx.Timeout(STALL_SECONDS, connect=4.0),
                               transport=self._transport) as client:
                 with client.stream("POST", f"{self.base_url}/chat/completions",
                                    json=payload, headers=headers) as response:
                     if response.status_code != 200:
-                        body = response.read().decode("utf-8", "replace")[:300]
-                        raise self._http_error(response.status_code, body)
+                        body = response.read().decode("utf-8", "replace")
+                        raise self._http_error(response.status_code, body[:300],
+                                               wait_hint(body[:2000], response.headers))
                     for line in response.iter_lines():
                         if not line.startswith("data:"):
                             continue
@@ -57,6 +106,8 @@ class OpenAICompatProvider(Provider):
                         if data == "[DONE]":
                             break
                         self._read_chunk(json.loads(data), text_parts, slots, on_text)
+        except httpx.ReadTimeout as exc:
+            raise ProviderError(f"{self.label} did not answer in time", "network") from exc
         except httpx.HTTPError as exc:
             raise ProviderError(f"Could not reach {self.label}: {exc}", "network") from exc
         except json.JSONDecodeError as exc:
@@ -97,11 +148,11 @@ class OpenAICompatProvider(Provider):
             if function.get("arguments"):
                 slot["args"] += function["arguments"]
 
-    def _http_error(self, status: int, body: str) -> ProviderError:
+    def _http_error(self, status: int, body: str, wait: float | None = None) -> ProviderError:
         if status in (401, 403):
             return ProviderError(f"{self.label} key was not accepted", "auth")
         if status in (402, 429):
-            return ProviderError(f"{self.label} free limit reached", "quota")
+            return ProviderError(f"{self.label} free limit reached", "quota", retry_after=wait)
         return ProviderError(f"{self.label} error {status}: {body}", "error")
 
     # --- the three provider functions -------------------------------------

@@ -48,8 +48,11 @@ class GeminiProvider(OpenAICompatProvider):
         try:
             return super()._chat(payload, on_text)
         except ProviderError as exc:
+            # "did not answer in time": an overloaded model sometimes just hangs
+            # instead of saying 503.
             busy = any(mark in str(exc) for mark in ("error 503", "error 404", "error 500",
-                                                     "UNAVAILABLE", "overloaded"))
+                                                     "UNAVAILABLE", "overloaded",
+                                                     "did not answer in time"))
             if not busy or not self.backup_model or payload.get("model") == self.backup_model:
                 raise
             self._backup_until = time.time() + BACKUP_SECONDS

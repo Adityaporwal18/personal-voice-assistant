@@ -84,9 +84,11 @@ class ProviderError(Exception):
       error    - anything else
     """
 
-    def __init__(self, message: str, kind: str = "error"):
+    def __init__(self, message: str, kind: str = "error", retry_after: float | None = None):
         super().__init__(message)
         self.kind = kind
+        # Seconds the service asked us to wait before asking again, if it said so.
+        self.retry_after = retry_after
 
 
 class Provider:

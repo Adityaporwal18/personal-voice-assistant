@@ -186,6 +186,160 @@ def test_http_errors_become_provider_errors(monkeypatch, status, kind):
     assert error.value.kind == kind
 
 
+GROQ_BUSY = ('{"error":{"message":"Rate limit reached for model `openai/gpt-oss-120b` in '
+             'organization `org_x` service tier `on_demand` on tokens per minute (TPM): Limit 8000, '
+             'Used 3794, Requested 4348. Please try again in %s. Need more tokens? Upgrade."}}')
+
+
+@pytest.mark.parametrize("body, headers, seconds", [
+    (GROQ_BUSY % "1.065s", {}, 1.065),
+    (GROQ_BUSY % "606ms", {}, 0.606),
+    (GROQ_BUSY % "1m26.4s", {}, 86.4),
+    ("You exceeded your current quota. Please retry in 23.76s.", {}, 23.76),
+    (GROQ_BUSY % "1.065s", {"retry-after": "2"}, 1.065),     # the exact words win
+    ("slow down", {"retry-after": "7"}, 7.0),
+    ("slow down", {}, None),
+    ("slow down", {"retry-after": "Wed, 02 Dec 2026 10:00:00 GMT"}, None),
+])
+def test_the_wait_a_service_asks_for_is_read(body, headers, seconds):
+    from assistant.providers.openai_compat import wait_hint
+
+    assert wait_hint(body, httpx.Headers(headers)) == pytest.approx(seconds)
+
+
+def test_a_short_wait_is_waited_out_and_asked_again(monkeypatch):
+    """Groq's free limit counts per minute: one second later there is room again."""
+    from assistant.providers import openai_compat
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    slept, asked = [], []
+    monkeypatch.setattr(openai_compat.time, "sleep", slept.append)
+
+    def handler(request):
+        asked.append(1)
+        if len(asked) == 1:
+            return httpx.Response(429, text=GROQ_BUSY % "1.065s")
+        return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "Done"}}]}))
+
+    provider = GroqProvider(transport=httpx.MockTransport(handler))
+    assert provider.answer("sys", MESSAGES) == "Done"
+    assert len(asked) == 2 and slept == [pytest.approx(1.215)]
+
+
+def test_a_long_wait_is_not_waited_out(monkeypatch):
+    from assistant.providers import openai_compat
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    slept, asked = [], []
+    monkeypatch.setattr(openai_compat.time, "sleep", slept.append)
+
+    def handler(request):
+        asked.append(1)
+        return httpx.Response(429, text=GROQ_BUSY % "26.4s")
+
+    with pytest.raises(ProviderError) as error:
+        GroqProvider(transport=httpx.MockTransport(handler)).answer("sys", MESSAGES)
+    assert error.value.kind == "quota" and error.value.retry_after == pytest.approx(26.4)
+    assert len(asked) == 1 and slept == []
+
+
+def test_a_busy_service_rests_only_as_long_as_it_asked(monkeypatch):
+    """It used to rest five minutes after "try again in 26 seconds"."""
+    import time
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    groq = GroqProvider(transport=httpx.MockTransport(
+        lambda request: httpx.Response(429, text=GROQ_BUSY % "26.4s")))
+    router = Router([groq, FakeProvider("ollama", local=True, reply="from ollama")],
+                    lambda: "free", online=lambda: True)
+    assert router.answer("sys", MESSAGES) == "from ollama"
+    rest = router._cooldown_until["groq"] - time.time()
+    assert 25 < rest < 28
+
+    # No wait given (a daily limit, a credit that ran out): the long rest stays.
+    plain = GroqProvider(transport=httpx.MockTransport(
+        lambda request: httpx.Response(429, text="nope")))
+    router = Router([plain, FakeProvider("ollama", local=True)], lambda: "free",
+                    online=lambda: True)
+    router.answer("sys", MESSAGES)
+    assert router._cooldown_until["groq"] - time.time() > 290
+
+
+def test_a_service_that_keeps_failing_is_asked_less_often():
+    """Seen live: Gemini said "high demand" for a long while. Asking it again
+    every 20 seconds cost seconds of waiting each time."""
+    import time
+
+    gemini = FakeProvider("gemini", fail="error")
+    router = Router([gemini, FakeProvider("ollama", local=True, reply="from ollama")],
+                    lambda: "free", online=lambda: True)
+    rests = []
+    for _ in range(4):
+        router._cooldown_until.clear()          # its rest is over: it is asked again
+        assert router.answer("sys", MESSAGES) == "from ollama"
+        rests.append(round(router._cooldown_until["gemini"] - time.time()))
+    assert rests == [20, 60, 180, 180]
+
+    # One good answer, and the next failure starts with the short rest again.
+    router._cooldown_until.clear()
+    gemini._fail = None
+    router.answer("sys", MESSAGES)
+    assert router.last_used == "gemini"
+    gemini._fail = "error"
+    router.answer("sys", MESSAGES)
+    assert round(router._cooldown_until["gemini"] - time.time()) == 20
+
+
+def test_the_offline_model_is_never_rested_longer():
+    """It is the last one in line: a long rest would leave nobody to answer."""
+    import time
+
+    ollama = FakeProvider("ollama", local=True, fail="error")
+    router = Router([ollama], lambda: "offline", online=lambda: True)
+    for _ in range(3):
+        router._cooldown_until.clear()
+        with pytest.raises(NoProviderError):
+            router.answer("sys", MESSAGES)
+    assert round(router._cooldown_until["ollama"] - time.time()) == 20
+
+
+def test_a_service_that_says_nothing_is_given_up_quickly(monkeypatch):
+    """A stuck service must not mean 40 seconds of silence before the next one."""
+    from assistant.providers import openai_compat
+
+    assert openai_compat.STALL_SECONDS <= 15
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+
+    def handler(request):
+        raise httpx.ReadTimeout("no data", request=request)
+
+    with pytest.raises(ProviderError) as error:
+        GroqProvider(transport=httpx.MockTransport(handler)).answer("sys", MESSAGES)
+    assert error.value.kind == "network" and "did not answer in time" in str(error.value)
+
+
+def test_a_stuck_gemini_model_hands_over_to_the_backup_model(monkeypatch):
+    """Seen live: the main free model hung instead of answering "overloaded"."""
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_MODEL", "main-model")
+    monkeypatch.setenv("GEMINI_BACKUP_MODEL", "backup-model")
+    models = []
+
+    def handler(request):
+        model = json.loads(request.content)["model"]
+        models.append(model)
+        if model == "main-model":
+            raise httpx.ReadTimeout("no data", request=request)
+        return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "Hello"}}]}))
+
+    provider = GeminiProvider(transport=httpx.MockTransport(handler))
+    assert provider.answer("sys", MESSAGES) == "Hello"
+    assert models == ["main-model", "backup-model"]
+    # The backup model keeps answering for a while, without asking the stuck one again.
+    assert provider.answer("sys", MESSAGES) == "Hello"
+    assert models == ["main-model", "backup-model", "backup-model"]
+
+
 def test_no_key_means_not_configured():
     assert not GeminiProvider().configured()
     assert not GroqProvider().configured()

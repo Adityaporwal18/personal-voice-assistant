@@ -251,3 +251,10 @@ What was found, and what was done:
 
 - Licence: MIT, the simplest licence that lets others use the code. Every package the project installs has a permissive licence (MIT, BSD or Apache 2.0), so nothing stands in the way. The copyright line uses the GitHub user name.
 - Commits use GitHub's private address (`users.noreply.github.com`), so no personal email address is in the history.
+
+## Without Claude
+
+- A service that sends nothing for 12 seconds is given up (it was 40). Seen in a live check: Gemini's main free model hung, which meant 40 seconds of silence before the next service was asked. A stuck main model now hands over to Gemini's backup model at once, as an "overloaded" answer already did.
+- "Too many requests" with a wait of up to 2.5 seconds is waited out once and asked again. With a longer wait, the service rests only as long as it asked (it was always five minutes). Seen in a live check: Groq's free limit is 8,000 tokens a minute and one "pick an action" request is about 4,300 tokens, so Groq answered "try again in 1 second" after its first command and was then rested for five minutes.
+- An online service that fails again right after its rest is asked less often: it rests 20 seconds, then 60, then 180, and one good answer resets this. Seen in a live check: Gemini answered "high demand" on both of its models for a long while, and asking again every 20 seconds cost about 4 seconds each time. The offline model is left out of this, because it is the last one in line.
+- Not changed: Claude's own waiting time (40 seconds), because Claude did not hang in any check. And the size of the "pick an action" request, which is what limits Groq to about two commands a minute.

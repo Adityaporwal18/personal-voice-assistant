@@ -26,6 +26,12 @@ MODE_CHAINS: dict[str, list[str]] = {
 
 # After a failure, skip that service for a while so every command is not slowed down.
 COOLDOWN_SECONDS = {"auth": 600, "quota": 300, "network": 30, "error": 20, "refusal": 0}
+# An online service that fails again right after its rest is asked less often:
+# the rest grows 3 times with each failure in a row, up to 9 times. (Seen live:
+# Gemini answered "high demand" for a long while, and asking it again every
+# 20 seconds cost about 4 seconds of waiting each time.)
+REPEAT_FACTOR = 3
+MOST_REPEATS = 2
 
 
 class NoProviderError(Exception):
@@ -60,6 +66,7 @@ class Router:
         self._get_mode = get_mode
         self._online = online
         self._cooldown_until: dict[str, float] = {}
+        self._failures: dict[str, int] = {}     # failures in a row, per service
         self._last_error: dict[str, str] = {}
         self.last_used = ""   # name of the service that answered last
 
@@ -120,13 +127,23 @@ class Router:
                 result = call(provider, forward)
             except ProviderError as exc:
                 self._last_error[provider.name] = str(exc)
-                self._cooldown_until[provider.name] = (
-                    time.time() + COOLDOWN_SECONDS.get(exc.kind, 20))
+                rest = COOLDOWN_SECONDS.get(exc.kind, 20)
+                before = self._failures.get(provider.name, 0)
+                self._failures[provider.name] = before + 1
+                if exc.kind in ("error", "network") and not provider.local:
+                    rest *= REPEAT_FACTOR ** min(before, MOST_REPEATS)
+                wait = getattr(exc, "retry_after", None)
+                if wait is not None:
+                    # The service said when to come back. A per-minute limit
+                    # clears in seconds, so do not rest it for five minutes.
+                    rest = min(rest, max(2.0, wait + 0.5))
+                self._cooldown_until[provider.name] = time.time() + rest
                 problems.append(str(exc))
                 if sent_text and on_reset:
                     on_reset()   # throw away the half reply before trying the next one
                 continue
             self._last_error.pop(provider.name, None)
+            self._failures.pop(provider.name, None)
             self.last_used = provider.name
             return result
         raise NoProviderError(self.mode, problems or ["no AI service is available"])
@@ -156,3 +173,4 @@ class Router:
 
     def clear_cooldowns(self) -> None:
         self._cooldown_until.clear()
+        self._failures.clear()
