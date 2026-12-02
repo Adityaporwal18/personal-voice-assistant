@@ -295,3 +295,7 @@ The tests never touch your real files, apps or keys. `live_check.py` does call t
 ## Not in version 1
 
 WhatsApp messages, the Flutter app, the EC2 relay, a trained wake word (openWakeWord), a system-wide push-to-talk hotkey, and laptop control on Windows or Linux. They are listed in `TODO.md`.
+
+## Licence
+
+MIT. You may use, copy and change this code, as long as the licence text in `LICENSE` stays with it. The speech models and packages it downloads keep their own licences.

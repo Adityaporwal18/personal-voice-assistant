@@ -246,3 +246,8 @@ What was found, and what was done:
 - The soft sounds (wake, done, error) are on by default and can be switched off. On the laptop the page does not play the wake sound, because the laptop plays its own.
 - Found and fixed on the way: a chosen or captured photo was not shown on the Camera screen (it sat below the live picture, outside the frame), and on a phone the Security and Settings cards were 13 pixels wider than the screen.
 - No film, game or brand design was used: a plain sphere of points, glass panels and one accent colour. A test fails if such a name appears in the page.
+
+## Made public
+
+- Licence: MIT, the simplest licence that lets others use the code. Every package the project installs has a permissive licence (MIT, BSD or Apache 2.0), so nothing stands in the way. The copyright line uses the GitHub user name.
+- Commits use GitHub's private address (`users.noreply.github.com`), so no personal email address is in the history.

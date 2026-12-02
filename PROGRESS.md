@@ -154,3 +154,8 @@ Checked in Chrome against the real app: the sphere in all its states (idle, list
 Screenshots are in `docs/screenshots/`.
 
 Tests at the end of this run: all pass, the slow ones with the real models included.
+
+## Made ready for a public repository
+
+- Added the MIT licence (`LICENSE`, and a section in the README).
+- Checked every commit for keys and tokens before publishing: none. Commits use GitHub's private address.
