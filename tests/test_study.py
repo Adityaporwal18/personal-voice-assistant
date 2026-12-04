@@ -691,3 +691,171 @@ def test_the_phone_keeps_the_large_start_talking_button_and_the_conversation():
         assert piece in script, piece
     css = styles()
     assert "min-height: 64px;" in css[css.index(".talk-button {"):css.index(".talk-button[hidden]")]
+
+
+# --- 8. quality ---------------------------------------------------------------------------------------
+
+def luminance(colour: str) -> float:
+    def channel(value: int) -> float:
+        part = value / 255
+        return part / 12.92 if part <= 0.03928 else ((part + 0.055) / 1.055) ** 2.4
+    red, green, blue = (int(colour[i:i + 2], 16) for i in (1, 3, 5))
+    return 0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue)
+
+
+def contrast(text: str, behind: str) -> float:
+    """How well a text colour can be read on a background: 1 (not at all) to 21."""
+    one, two = luminance(text), luminance(behind)
+    return (max(one, two) + 0.05) / (min(one, two) + 0.05)
+
+
+def see_through(text: str, behind: str, opacity: float) -> str:
+    """The colour a slightly see-through text really has on its background."""
+    mixed = [round(int(text[i:i + 2], 16) * opacity + int(behind[i:i + 2], 16) * (1 - opacity)) for i in (1, 3, 5)]
+    return "#" + "".join(f"{part:02X}" for part in mixed)
+
+
+def colours(light: bool = False) -> dict:
+    """The named colours of the page, for the dark room or the light one."""
+    css = (WEB / "app.css").read_text()
+
+    def block(start: str) -> str:
+        begin = css.index(start)
+        return css[begin:css.index("\n}", begin)]
+
+    found = dict(re.findall(r"--([a-z0-9-]+):\s*(#[0-9A-Fa-f]{6})\b", block(":root {")))
+    if light:
+        found.update(re.findall(r"--([a-z0-9-]+):\s*(#[0-9A-Fa-f]{6})\b", block('html[data-theme="light"] {')))
+    return found
+
+
+def test_the_contrast_sum_is_right():
+    assert round(contrast("#000000", "#FFFFFF"), 1) == 21.0 and contrast("#777777", "#777777") == 1.0
+    assert 4.4 < contrast("#777777", "#FFFFFF") < 4.6                      # the well-known border case
+    assert see_through("#FFFFFF", "#000000", 0.5) == "#808080"
+
+
+def test_words_on_the_wall_can_be_read_at_every_minute_of_the_day(tmp_path):
+    """The wall changes colour with the clock, and blends from one colour to the next.
+    The words on it (the status line, the headings of Camera and Security) need 4.5 to 1 all day."""
+    walls = scene_js(tmp_path, """
+        const dark = new Set(), light = new Set();
+        for (let minute = 0; minute < 1440; minute += 1) {
+          const look = lookAt(minute / 60);
+          dark.add(look.wall); light.add(look.wallLight);
+        }
+        return { dark: [...dark], light: [...light] };""")
+    assert len(walls["dark"]) > 20 and len(walls["light"]) > 20           # the blends are in there too
+    for room, light in (("dark", False), ("light", True)):
+        named = colours(light)
+        for wall in walls[room]:
+            for text in ("on-wall", "on-wall-soft"):
+                assert contrast(named[text], wall) >= 4.5, (room, text, wall)
+            # The line under a heading is a little see-through.
+            assert contrast(see_through(named["on-wall"], wall, 0.92), wall) >= 4.5, (room, wall)
+
+
+def test_every_text_colour_can_be_read_on_its_background():
+    for light in (False, True):
+        named = colours(light)
+        pairs = [
+            # paper: cards, notes, sheets, the bubble
+            ("ink", "paper"), ("ink", "paper-2"), ("ink", "paper-3"), ("ink", "yellow"),
+            ("ink", "note-blue"), ("ink", "note-pink"),
+            ("ink-soft", "paper"), ("ink-soft", "paper-2"), ("ink-soft", "paper-3"),
+            ("ink-soft", "yellow"), ("ink-soft", "note-blue"), ("ink-soft", "note-pink"),
+            # stamps, chips and labels
+            ("red-dark", "paper"), ("red-dark", "paper-3"), ("red-dark", "note-pink"),
+            ("green-dark", "paper"), ("green-dark", "paper-3"),
+            ("amber-dark", "paper"), ("amber-dark", "paper-3"), ("navy", "paper"),
+            # buttons and the bar at the bottom
+            ("paper", "navy"),
+            # the other screens
+            ("on-desk", "desk-top"), ("on-desk-soft", "desk-top"),
+            ("on-drawer", "drawer-in"), ("on-drawer-soft", "drawer-in"), ("paper", "locker"),
+        ]
+        for text, behind in pairs:
+            assert contrast(named[text], named[behind]) >= 4.5, (light, text, behind)
+        # Colours that are written out where they are used.
+        for text, behind, where in ((named["paper"], "#6E4421", "the reply on the desk front"),
+                                    ("#F3D9B8", "#6E4421", "what you said, on the desk front"),
+                                    (named["paper"], "#2B2B2B", "the word on the camera"),
+                                    (named["ink-soft"], "#F3E2B8", "a hint on a folder"),
+                                    (named["ink"], "#F7C9C0", "End conversation")):
+            assert contrast(text, behind) >= 4.5, where
+    css = all_styles()
+    assert 'html[data-theme="light"]' in css and "--locker: #4A6FA5;" in css
+    # The number on a locker door is made by the style sheet: it needs the light colour too.
+    number = css[css.index("#screen-security .card > h2::after {"):]
+    assert "color: #FBF7EC;" in number[:number.index("}")]
+    assert "color: #F3D9B8" in css or "#F3D9B8" in css
+
+
+def test_reduce_motion_stops_all_movement_but_not_the_poses():
+    css = all_styles()
+    stop = "{ animation: none !important; transition: none !important; }"
+    assert f"html.calm *, html.calm *::before, html.calm *::after {stop}" in css
+    assert f"@media (prefers-reduced-motion: reduce) {{\n  *, *::before, *::after {stop}" in css
+    script = (WEB / "app.js").read_text()
+    assert 'const systemCalm = window.matchMedia("(prefers-reduced-motion: reduce)");' in script
+    assert 'root.classList.toggle("calm", isCalm());' in script and "scene.setCalm(isCalm());" in script
+    # What the assistant is doing is still shown: each state has its pose without any animation.
+    for rule in ('html.calm .poses[data-state="speaking"] .sc-wave { opacity: 0.9; }',
+                 'html.calm .poses[data-state="listening"] .ch-mic-glow { opacity: 0.8; transform: none; }',
+                 "html.calm .sc-hand-sec { display: none; }", "html.calm .scan"):
+        assert rule in css, rule
+    for state in ("listening", "thinking", "speaking"):
+        assert f'.poses[data-state="{state}"]' in css
+
+
+def test_everything_that_moves_is_cheap_to_draw():
+    """60 frames a second on a small laptop: movement only shifts, turns or fades a shape.
+    Nothing that moves makes the browser lay the page out or paint it again, and there is no 3D."""
+    for name in ("app.css", "scene.css"):
+        css = (WEB / name).read_text()
+        moves = re.findall(r"@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}", css)
+        assert moves or name == "app.css"
+        for move, steps in moves:
+            changed = set(re.findall(r"([a-z-]+)\s*:", steps.replace("{", "{;")))
+            assert changed <= {"transform", "opacity"}, (name, move, changed)
+        for heavy in ("preserve-3d", "perspective", "translate3d", "rotate3d", "backdrop-filter", "filter: blur"):
+            assert heavy not in css, (name, heavy)
+    scripts = "".join((WEB / name).read_text() for name in ("app.js", "scene.js", "character.js")).lower()
+    for heavy in ("webgl", "three.js", "requestanimationframe(function spin"):
+        assert heavy not in scripts, heavy
+    # The mouth and the microphone follow the voice through one style value, not by redrawing.
+    scene = (WEB / "scene.js").read_text()
+    assert 'this.setVar("--level", value.toFixed(2));' in scene
+
+
+def test_every_word_in_the_room_is_real_text():
+    """No words are drawn as shapes: a screen reader reads them, and they can be made larger."""
+    for name in ("scene.js", "character.js"):
+        drawing = (WEB / name).read_text()
+        assert "<text" not in drawing and "<tspan" not in drawing, name
+    scene = (WEB / "scene.js").read_text()
+    for made in re.findall(r"<svg[^>]*>", scene):
+        assert 'aria-hidden="true"' in made, made                          # the drawing is decoration
+    page = (WEB / "index.html").read_text()
+    home = page[page.index('id="screen-home"'):page.index('id="screen-activity"')]
+    assert "<img" not in home and "<canvas" not in home
+    for piece in ('id="state-line" aria-live="polite"', 'id="pinboard" aria-label="Pinboard"',
+                  'id="transcript" aria-live="polite"', 'id="t-notice" role="status"',
+                  'id="answer-cards" aria-label="Answers"', 'aria-label="Status"'):
+        assert piece in home, piece
+    # The picture of the person in Settings has a name, since it is the thing being chosen there.
+    assert 'role="img" aria-label=' in (WEB / "character.js").read_text()
+
+
+def test_there_is_a_light_and_a_dark_room(data_dir):
+    core, _ = make_core(data_dir)
+    assert core.settings.get("light_theme") is False                       # the dark room is the usual one
+    core.settings.set("light_theme", True)
+    assert core.settings.look()["light"] is True
+    page = (WEB / "index.html").read_text()
+    assert 'id="set-light_theme"' in page and "Light room" in page
+    scene = (WEB / "scene.js").read_text()
+    looks = json.loads(scene[scene.index("const LOOKS = ") + len("const LOOKS = "):scene.index("/* LOOKS-END */")].rstrip().rstrip(";"))
+    for phase in ("morning", "day", "sunset", "night"):
+        assert looks[phase]["wall"] != looks[phase]["wallLight"]
+        assert luminance(looks[phase]["wallLight"]) > 0.35 > luminance(looks[phase]["wall"]), phase

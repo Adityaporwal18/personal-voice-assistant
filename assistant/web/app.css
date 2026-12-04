@@ -45,7 +45,7 @@
   /* the other screens: a desk seen from above, the inside of a drawer */
   --desk-top: #8E5A2D;
   --on-desk: #FBF7EC;
-  --on-desk-soft: #F3D9B8;
+  --on-desk-soft: #F8E6CC;
   --desk-line: rgba(27, 27, 27, 0.2);
   --drawer-in: #5A371B;
   --drawer-side: #8E5A2D;
@@ -405,9 +405,9 @@ input[type="range"] { accent-color: var(--navy); width: 100%; }
 .vf-marks b { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px;
   background: linear-gradient(var(--paper), var(--paper)) center / 100% 2px no-repeat, linear-gradient(var(--paper), var(--paper)) center / 2px 100% no-repeat; opacity: 0.85; }
 /* the line that moves down the picture while the assistant looks at it */
-.scan { position: absolute; left: 0; right: 0; top: 0; height: 4px; background: #FFD27A; animation: vf-scan 1.5s ease-in-out infinite alternate; }
-@keyframes vf-scan { from { top: 2%; } to { top: 97%; } }
-html.calm .scan { top: 50%; }
+.scan { position: absolute; inset: 0; background: linear-gradient(#FFD27A, #FFD27A) top / 100% 4px no-repeat; animation: vf-scan 1.5s ease-in-out infinite alternate; }
+@keyframes vf-scan { from { transform: translateY(2%); } to { transform: translateY(97%); } }
+html.calm .scan { transform: translateY(50%); }
 .camera-empty { position: absolute; inset: 0; display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; padding: 40px; }
 /* the paper slip */
 .slip {
@@ -465,7 +465,7 @@ html.calm .scan { top: 50%; }
   content: "No. " counter(locker);
   position: absolute; right: 14px; top: 8px;
   font: 600 0.72rem/1.4 var(--sans); letter-spacing: 0.1em; text-transform: uppercase;
-  color: #DCE7F0;
+  color: #FBF7EC;
 }
 #screen-security .card > h2 .tag { margin-left: auto; background: #FBF7EC; color: #1B1B1B; }
 #screen-security .card > h2 .tag.on { background: #FFE27A; color: #1B1B1B; }

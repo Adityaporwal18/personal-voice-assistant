@@ -339,3 +339,14 @@ The sphere, the glass panels and the Cyan, Amber and Violet themes are gone. The
 - A refusal, a problem or a question stands in a full-width bubble right under the room. The small bubble over the head could scroll out of view when a card was open.
 - A phone on its side has too little height for a column: the person is on the left, the notes and the words on the right, and "Start talking" sits next to the command box.
 - The large "Start talking" button and the whole conversation (one tap, the microphone stays open, it ends after silence) are as before. Their tests with recorded audio pass unchanged.
+
+### 8. Quality
+
+- Movement only shifts, turns or fades a shape (CSS `transform` and `opacity`). Nothing that moves makes the browser lay the page out again, and there is no 3D, no canvas and no blur. A test reads every animation in the style sheets and fails if one changes anything else.
+- The mouth and the headset microphone follow the voice through one style value (`--level`), set about 12 times a second. Nothing is drawn again for it.
+- "Reduce motion" (the setting, or the system's own wish) switches every animation and every transition off. The pose, the lamp and the bubble still follow the state, because they are plain styles and not animations.
+- Contrast is checked in two ways. A test works out the wall colour for every minute of the day, dark room and light room, and needs 4.5 to 1 for the words on it. It also checks each named text colour on each paper, desk and locker colour. The second check is a headless browser that walks every piece of text on all five screens.
+- Two colours failed and were changed: the locker number in the light room (4.1 to 1, now the same cream as the name), and the soft text colour on the desk top (4.2 to 1, now lighter).
+- All words are HTML text over the drawing. The drawing itself is hidden from screen readers; the links, buttons and notes over it carry the names. The portrait in Settings has a name, since it is what you choose there.
+- The dark room is the usual one, and Settings has the light room. Each time of day has a wall colour for both.
+- The camera's scan line moved by changing `top`. It now moves by `transform`, like everything else.
