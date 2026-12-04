@@ -329,3 +329,13 @@ The sphere, the glass panels and the Cyan, Amber and Violet themes are gone. The
 - Settings is the open drawer: each section is a folder with its name on the tab, in four paper colours.
 - "Back to the study" is the first thing on each screen, and H does the same.
 - One fix that is not look: a photo question is now written to the history before its action, so Activity puts the "camera describe" action on the photo's own sheet. Before, it landed on the sheet of the request before it.
+
+### 7. Phone
+
+- A narrow screen (under 960 wide, or under 560 high) shows a cut-out of the same drawing: the person at the desk with the lamp and the laptop, and the window behind. The lamp is still the talk button.
+- The pinboard is a strip of cork above the room, with the notes in one row that scrolls sideways.
+- The papers, camera, padlock, drawer and radio are in the bar at the bottom, drawn by the same code that draws them in the room, so they can never look different.
+- The status line stays at the top while the room scrolls under it.
+- A refusal, a problem or a question stands in a full-width bubble right under the room. The small bubble over the head could scroll out of view when a card was open.
+- A phone on its side has too little height for a column: the person is on the left, the notes and the words on the right, and "Start talking" sits next to the command box.
+- The large "Start talking" button and the whole conversation (one tap, the microphone stays open, it ends after silence) are as before. Their tests with recorded audio pass unchanged.

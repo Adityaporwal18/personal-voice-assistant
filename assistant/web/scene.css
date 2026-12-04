@@ -694,7 +694,8 @@ html[data-theme="light"] .obj { --focus: #0F2238; }
   .room::-webkit-scrollbar { display: none; }
   .scene-wide, .room > .obj { display: none; }
 
-  .strip { order: 0; flex: none; padding: 10px 14px 6px; font-size: 11px; }
+  /* The status line stays in view while the room scrolls under it. */
+  .strip { order: 0; flex: none; padding: 10px 14px 6px; font-size: 11px; position: sticky; top: 0; z-index: 6; background: var(--wall); }
   .strip-meter, .strip-ai, .strip-wake, .strip .wide-only { display: none; }
   .strip-items { gap: 1em; }
 
@@ -741,4 +742,22 @@ html[data-theme="light"] .obj { --focus: #0F2238; }
 
   .home-controls { flex: none; display: grid; gap: 8px; padding: 8px 12px 0; background: #6E4421; }
   .home-controls .command-bar { height: 46px; }
+}
+
+/* A phone on its side, or a low window: the person on the left, the notes and the words on the right. */
+@media (max-height: 559px) and (min-width: 600px) {
+  .room { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; align-content: start; background: #6E4421; }
+  .strip { grid-column: 1 / -1; grid-row: 1; }
+  .stagebox { grid-column: 1; grid-row: 2 / 5; align-self: start; position: sticky; top: 34px; margin: 0; background: var(--wall); overflow: hidden;
+    width: clamp(190px, calc((100dvh - 196px) * 440 / 324), 44vw); }
+  .pinboard { grid-column: 2; grid-row: 2; padding-block: 8px; }
+  .pinboard li { height: 92px; }
+  .pinboard .note-body { -webkit-line-clamp: 1; }
+  .deskfront { grid-column: 2; grid-row: 3; padding-top: 8px; }
+  .answer-cards { grid-column: 2; grid-row: 4; }
+  .reply { font-size: 22px; }
+  .bubble.is-long { margin: 6px 8px 4px; font-size: 13.5px; }
+  .home-controls { grid-template-columns: auto minmax(0, 1fr); align-items: stretch; }
+  .home-controls .talk-button { width: auto; min-height: 46px; margin: 0; padding: 4px 16px; }
+  .home-controls .talk-words small { display: none; }
 }

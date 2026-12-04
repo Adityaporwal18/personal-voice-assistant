@@ -615,3 +615,79 @@ def test_a_photo_question_and_its_answer_lie_on_one_sheet(data_dir, monkeypatch,
     done = core.log.recent()[0]
     assert asked["text"] == "(photo: describe)" and done["action"] == "camera_describe"
     assert asked["ts"] <= done["ts"]
+
+
+# --- 7. the phone -------------------------------------------------------------------------------------
+
+def narrow_rules() -> str:
+    css = styles()
+    start = css.index("@media not ((min-width: 960px) and (min-height: 560px)) {")
+    return css[start:]
+
+
+def test_a_narrow_screen_shows_the_person_the_lamp_the_window_and_a_row_of_notes():
+    rules = narrow_rules()
+    # The big room and its objects make way for the small one.
+    assert ".scene-wide, .room > .obj { display: none; }" in rules
+    assert ".scene-narrow { display: block; aspect-ratio: 440 / 324; }" in rules
+    assert ".obj-lamp-narrow { display: block;" in rules                  # the lamp is still the talk button
+    # The pinboard is one row that scrolls sideways.
+    board = rules[rules.index("  .pinboard {"):rules.index("  .pinboard::-webkit-scrollbar")]
+    assert "display: flex;" in board and "overflow-x: auto;" in board and "scroll-snap-type: x proximity;" in board
+    assert ".pinboard li { flex: 0 0 156px;" in rules
+    # The status line stays in view, and so does the reason for a refusal.
+    assert "position: sticky; top: 0;" in rules[rules.index("  .strip {"):rules.index("  .strip-meter")]
+    assert ".bubble.is-long { position: relative;" in rules
+    assert '$("bubble").classList.toggle("is-long", pressing || !!bubble.text);' in (WEB / "app.js").read_text()
+    # A phone on its side: the person next to the notes and the words.
+    assert "@media (max-height: 559px) and (min-width: 600px) {" in rules
+
+    # The small room really has the person, the lamp, the laptop and the window, and nothing else to tap.
+    scene = (WEB / "scene.js").read_text()
+    narrow = scene[scene.index("function narrowSvg"):]
+    narrow = narrow[:narrow.index("\n}\n")]
+    for thing in ("windowSvg(uid", "PARTS.lamp", "sc-person", "characterSvg(look", "PARTS.desk"):
+        assert thing in narrow, thing
+    for thing in ("PARTS.radio", "PARTS.camera", "PARTS.padlock", "PARTS.drawer", "PARTS.papers"):
+        assert thing not in narrow, thing
+    assert 'viewBox="340 290 440 324"' in narrow                           # a cut-out of the same room
+    person = (WEB / "character.js").read_text()
+    assert "ch-laptop" in person
+
+
+def test_the_other_objects_are_in_the_bottom_bar_with_the_same_drawings():
+    page = (WEB / "index.html").read_text()
+    nav = page[page.index('<nav class="nav"'):page.index("</nav>")]
+    for screen_name, icon, label in (("home", "lamp", "Study"), ("activity", "papers", "Activity"),
+                                     ("camera", "camera", "Camera"), ("security", "padlock", "Security"),
+                                     ("settings", "drawer", "Settings")):
+        assert re.search(rf'<a class="nav-btn[^"]*" href="#[a-z]*" data-screen="{screen_name}">'
+                         rf'<span class="nav-icon" data-icon="{icon}"></span><span>{label}</span></a>', nav), screen_name
+    assert '<button type="button" class="nav-btn" id="nav-radio" aria-pressed="false">' in nav
+    assert 'data-icon="radio"' in nav
+    script = (WEB / "app.js").read_text()
+    assert "holder.innerHTML = objectIcon(holder.dataset.icon);" in script
+    assert '$("nav-radio").addEventListener("click", toggleSilent);' in script
+    # objectIcon() draws each icon with the same function that draws the thing in the room.
+    scene = (WEB / "scene.js").read_text()
+    icons = scene[scene.index("const ICON_BOXES"):]
+    icons = icons[:icons.index("\n}\n")]
+    for name in ("lamp", "papers", "camera", "padlock", "drawer", "radio"):
+        assert f"{name}: " in icons, name
+    assert ": PARTS[name];" in icons and "PARTS.lamp.replace(" in icons
+
+
+def test_the_phone_keeps_the_large_start_talking_button_and_the_conversation():
+    page = (WEB / "index.html").read_text()
+    button = page[page.index('id="talk-button"'):page.index('id="command-form"')]
+    assert '<b id="talk-button-label">Start talking</b>' in button
+    assert "One tap. Then just talk: I keep listening after each answer." in button
+    script = (WEB / "app.js").read_text()
+    for piece in ("async function startConversation()", "function endConversation(tellLaptop = true)",
+                  "if (conversation.on) endConversation(); else await startConversation();",
+                  'conversation.on ? "End conversation" : "Start talking"',
+                  'if (conversation.on && store.serverState === "idle") return "listening";',
+                  "conversation.mute.gain.value = 0;"):
+        assert piece in script, piece
+    css = styles()
+    assert "min-height: 64px;" in css[css.index(".talk-button {"):css.index(".talk-button[hidden]")]

@@ -472,7 +472,9 @@ function renderBubble() {
   line.setAttribute("aria-hidden", String(!bubble.text));
   const pressing = !$("t-confirm").hidden || !$("t-notice").hidden;
   $("bubble").hidden = !words && !pressing;
-  $("bubble").classList.toggle("is-long", pressing);
+  // Something to answer or to know (a question, a refusal, a problem) gets room for
+  // its words: on a phone it stands under the room, where it cannot scroll out of view.
+  $("bubble").classList.toggle("is-long", pressing || !!bubble.text);
   // Puzzled while something is wrong: a problem in the bubble, or the laptop
   // has no internet (unless "Offline only" was chosen on purpose).
   const offline = store.online === false && !String(store.info?.mode || "").startsWith("offline");
