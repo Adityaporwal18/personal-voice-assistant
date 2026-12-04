@@ -129,11 +129,11 @@ function frontHair(look, H) {
 
 function cap(H) {
   const { xl, xr, yt, r } = hairOutline(H);
-  const top = yt - 3, round = r + 1;
+  const top = yt - 3, round = Math.min(r + 1, 394 - top);    // the sides end above the brows
   return `<g class="ch-cap">`
-    + `<path d="M${xl - 1} 394 V${top + round} A${round} ${round} 0 0 1 ${xl - 1 + round} ${top} H${xr + 1 - round} A${round} ${round} 0 0 1 ${xr + 1} ${top + round} V394Z" fill="#1F3A5F"/>`
-    + `<rect x="${xl - 9}" y="388" width="${xr - xl + 18}" height="11" rx="5.5" fill="#16294A"/>`
-    + `<circle cx="660" cy="${top + 14}" r="5" fill="${CREAM}"/></g>`;
+    + `<path d="M${xl - 1} 394 V${top + round} A${round} ${round} 0 0 1 ${xl - 1 + round} ${top} H${xr + 1 - round} A${round} ${round} 0 0 1 ${xr + 1} ${top + round} V394Z" fill="#D9A441"/>`
+    + `<rect x="${xl - 9}" y="388" width="${xr - xl + 18}" height="11" rx="5.5" fill="#A8761F"/>`
+    + `<circle cx="660" cy="${top + 5}" r="4" fill="#A8761F"/></g>`;
 }
 
 function beard(look, H, uid) {
@@ -178,9 +178,11 @@ function arms(look) {
     // A finger on the lips (silent mode).
     shh: `<g class="ch-arm-shh"><path d="M706 498 Q724 512 718 530" ${sleeve}/>`
       + `<path d="M718 530 Q704 494 676 466" ${tee ? bare : sleeve.replace('"22"', '"20"')}/>`
-      + hand(671, 457)
-      + `<path d="M669 452 L661 425" fill="none" stroke="${look.skin}" stroke-width="7" stroke-linecap="round"/>`
-      + `<path d="M669 452 L661 425" fill="none" stroke="${INK}" stroke-opacity="0.14" stroke-width="1"/></g>`,
+      // The hand and the finger have an edge, so they show in front of a face of the same colour.
+      + `<circle cx="671" cy="457" r="10" fill="${look.skin}" stroke="${INK}" stroke-opacity="0.4" stroke-width="1.6"/>`
+      + `<path d="M669 451 L661 424" fill="none" stroke="${INK}" stroke-opacity="0.4" stroke-width="10.2" stroke-linecap="round"/>`
+      + `<path d="M669 451 L661 424" fill="none" stroke="${look.skin}" stroke-width="7" stroke-linecap="round"/>`
+      + `<circle cx="670.4" cy="455.6" r="8.6" fill="${look.skin}"/></g>`,
     // Holding up a paper (an answer card).
     hold: `<g class="ch-arm-hold"><path d="M706 498 Q722 518 742 526" ${sleeve}/>`
       + (tee ? `<path d="M722 514 Q732 524 742 526" ${bare}/>` : "") + hand(747, 527) + "</g>",
@@ -201,7 +203,8 @@ export function characterSvg(rawLook, { uid = "a", chair = true, laptop = true }
   const browColour = look.hair === "none" || lightness(look.hair_colour) > 0.3 ? INK : look.hair_colour;
   const arm = arms(look);
   const hood = look.outfit === "hoodie"
-    ? `<path d="M610 480 Q596 372 660 364 Q724 372 710 480Z" fill="${look.outfit_colour}" stroke="${INK}" stroke-opacity="0.25" stroke-width="3"/>`
+    // The hood is down, lying on the shoulders: so every hair style, the cap and the headset fit.
+    ? `<path class="ch-hood" d="M610 500 Q598 444 660 438 Q722 444 710 500Z" fill="${look.outfit_colour}" stroke="${INK}" stroke-opacity="0.25" stroke-width="3"/>`
     : "";
   const eye = (x) => `<circle cx="${x}" cy="414" r="5.5" fill="${CREAM}"/>`;
   const lid = (x) => `<rect class="ch-lid" x="${x - 6.5}" y="407.5" width="13" height="13" rx="3" fill="${look.skin}" style="transform-origin:${x}px 407.5px"/>`;

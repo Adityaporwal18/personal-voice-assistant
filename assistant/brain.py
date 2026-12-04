@@ -697,7 +697,9 @@ class Brain:
                 answer = core.router.answer(system, messages, on_text, on_reset, hard=True)
                 return Reply(text=answer, provider=core.router.last_used)
         except NoProviderError:
-            return self._fixed(prompts.phrase(lang, "no_ai"), on_text)
+            reply = self._fixed(prompts.phrase(lang, "no_ai"), on_text)
+            reply.ui = {"problem": "no_ai"}        # the page shows that something is wrong
+            return reply
 
         if decision.failed:
             if on_text:

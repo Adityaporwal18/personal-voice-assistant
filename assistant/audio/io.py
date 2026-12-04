@@ -184,6 +184,7 @@ class Player:
     # did not happen once in an 80 second reply. The price: after "stop", the
     # voice goes on for at most that long.
     LATENCY = "high"
+    LEVEL_EVERY = 8          # pieces between two "how loud" messages: 80 ms
 
     def __init__(self, frontend=None, open_stream=None):
         self.frontend = frontend
@@ -197,6 +198,9 @@ class Player:
         self.playing = False
         self.voice_playing = False           # True while speech (not a short beep) is playing
         self.stuck = 0                       # how many times closing the speakers hung
+        # Called about 12 times a second while the voice plays, with how loud it
+        # is (0 to 1): the person on the screen moves their mouth with it.
+        self.on_level = None
 
     def _open(self):
         if self._stream is None:
@@ -245,7 +249,10 @@ class Player:
             self.voice_playing = voice
             try:
                 stream = self._open()
+                every = self.PIECE * self.LEVEL_EVERY
                 for start in range(0, len(samples), self.PIECE):
+                    if voice and self.on_level is not None and start % every == 0:
+                        self._tell_level(samples[start:start + every])
                     if self._stop.is_set():
                         # Nothing more is written. The speakers hold only a few
                         # hundredths of a second, so the voice stops at once.
@@ -264,7 +271,18 @@ class Player:
             finally:
                 self.playing = self.voice_playing = False
                 self._idle_since = time.time()
+                if voice and self.on_level is not None:
+                    self._tell_level(None)             # the mouth closes when the voice ends
         return True
+
+    def _tell_level(self, piece) -> None:
+        """Tell the listener how loud this piece of the voice is. Never stops the sound."""
+        try:
+            level = 0.0 if piece is None or not len(piece) else \
+                min(1.0, float(np.sqrt(np.mean(np.square(piece)))) * 6.0)
+            self.on_level(level)
+        except Exception:
+            self.on_level = None
 
     def stop(self) -> None:
         self._stop.set()

@@ -322,7 +322,6 @@ html.calm .poses[data-state="listening"] .ch-mic-glow { opacity: 0.8; transform:
     z-index: 4;
     left: calc(752 * var(--u)); top: calc(384 * var(--u));
     width: max(210px, calc(262 * var(--u)));
-    max-height: calc(190 * var(--u));
     font-size: max(13px, calc(17 * var(--u)));
   }
   .bubble::before { left: -9px; bottom: 12px; }
@@ -514,14 +513,13 @@ html[data-theme="light"] .obj { --focus: #0F2238; }
   border-radius: 16px 16px 16px 4px;
   line-height: 1.35;
   font-weight: 600;
-  overflow-y: auto;
   display: grid;
   gap: 0.6em;
 }
 .bubble::before { content: ""; position: absolute; width: 18px; height: 18px; background: #FBF7EC; transform: rotate(45deg); z-index: -1; }
 .bubble > * { position: relative; }
 .bubble-say { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
-.bubble .notice { font-weight: 500; }
+.bubble .notice { font-weight: 500; max-height: 8.2em; overflow-y: auto; }
 .confirm .row { margin-top: 0.6em; }
 
 /* --- answer cards: papers ------------------------------------------------------------------------

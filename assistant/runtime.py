@@ -141,6 +141,7 @@ class Runtime:
                     self.player = Player(self.frontend)
                 else:
                     self.player.frontend = self.frontend
+                self.player.on_level = self._voice_level
                 self.loop = VoiceLoop(core, self.transcriber, self.speaker, self.wake,
                                       mic=Mic(self.frontend), player=self.player,
                                       responder=self.responder, vad=self.vad)
@@ -329,6 +330,10 @@ class Runtime:
             "sure_level": round(wake.sure_level(), 2) if wake else None,
         }
 
+    def _voice_level(self, level: float) -> None:
+        """How loud the laptop's voice is right now: the person on the screen speaks with it."""
+        self.core.events.publish("level", level=round(level, 2))
+
     def laptop_play(self):
         """The function that plays sound on the laptop speakers, or None."""
         if self.player is None and self.speaker is not None:
@@ -336,6 +341,7 @@ class Runtime:
                 from .audio.io import Player
 
                 self.player = Player(self.frontend)
+                self.player.on_level = self._voice_level
                 self.responder.on_stop.append(self.player.stop)
             except Exception:
                 return None

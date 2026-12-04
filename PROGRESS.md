@@ -170,3 +170,5 @@ Tests at the end of this run: all pass, the slow ones with the real models inclu
 
 - 1. The scene: the home screen is the drawn study (window, pinboard, clock, shelf, desk, lamp, person, papers, mug, radio, drawer), with what was said and the reply on the front of the desk. The sphere, the glass look and the three colour themes are removed.
 - Checked in a headless browser at laptop and phone size with a pretend AI: the room, a reply, a weather card and a timer card, and all four other screens open. All tests pass.
+- 2. The person shows the state: idle, listening, thinking, speaking, refused, silent mode and puzzled each have a pose; the lamp, the headset microphone, the radio and the speech bubble follow. The laptop now sends its voice level so the mouth moves with the voice.
+- Checked in a headless browser: a picture of every pose, the mouth opening measured against the voice level (it follows it; it moves by itself without one; it is still with Reduce motion). All tests pass.

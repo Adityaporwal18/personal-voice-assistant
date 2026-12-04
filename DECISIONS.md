@@ -277,3 +277,13 @@ The sphere, the glass panels and the Cyan, Amber and Violet themes are gone. The
 - The Camera and Security labels stand a little off their places in the mockup, so they do not cover the clock or the padlock.
 - The address of the page now names the screen (`#activity`), so the browser's Back button returns to the study.
 - The app icon is redrawn as the desk lamp.
+
+### 2. The person shows the state
+
+- The poses are driven by the events the sphere used: `state` (idle, listening, thinking, speaking), `level`, a refused action, the settings (silent mode) and errors. The poses themselves are style rules (`scene.css`), so a change of state is one attribute on the page and the browser blends the head from one pose to the next.
+- The lamp is on while the assistant listens, thinks and speaks (the mockup's status line reads "Speaking · lamp is on") and off when idle. Refused: red for two seconds.
+- The mouth follows the real voice. The laptop now tells the page how loud its voice is about 12 times a second while it speaks (before, it only told how loud the microphone was while listening). A phone measures the sound it plays itself. Until a level arrives the mouth moves by itself, so it never stands still while the state is "speaking".
+- The finger on the lips shows while the assistant is idle in silent mode. While it listens or thinks, that pose shows instead, because one arm can do one thing. The mute tag hangs on the radio the whole time.
+- Puzzled: an error from the laptop, an action that failed, no AI service answering, a missing part, the assistant not running, or no internet on the laptop (not when "Offline only" was chosen on purpose). The bubble says what is wrong in a full sentence.
+- The reason for a refusal stays in the bubble for seven seconds, the red lamp for two.
+- The spoken reply is in the bubble only while it is spoken. In silent mode it is on the front of the desk only.
