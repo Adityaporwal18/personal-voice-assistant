@@ -1,0 +1,648 @@
+/* The Study: the home scene.
+   The room is drawn 1280 by 800. On a wide screen one unit of the drawing is
+   "--u" long, and everything laid over the drawing (words, notes, buttons) is
+   placed in those units, so it stays in its place at every window size.
+   On a narrow screen (a phone) the same pieces stand under each other. */
+
+/* Colours that change with the time of day. Registered as colours, so a
+   change fades instead of jumping. */
+@property --wall { syntax: "<color>"; inherits: true; initial-value: #2B5A80; }
+@property --sky-top { syntax: "<color>"; inherits: true; initial-value: #8CC4EE; }
+@property --sky-low { syntax: "<color>"; inherits: true; initial-value: #CDE8FA; }
+@property --hills { syntax: "<color>"; inherits: true; initial-value: #3E8E5A; }
+@property --sun { syntax: "<color>"; inherits: true; initial-value: #FFE07A; }
+
+:root {
+  --sun-x: 262px; --sun-y: 150px; --sun-scale: 1; --sun-shown: 1;
+  --moon-x: 256px; --moon-y: 156px;
+  --stars: 0; --birds: 0; --cloud: 1; --glow: 0.28;
+  --hour-turn: 0deg; --minute-turn: 0deg; --second-start: 0s;
+  --level: 0;
+  transition: --wall 2.5s linear, --sky-top 2.5s linear, --sky-low 2.5s linear, --hills 2.5s linear, --sun 2.5s linear;
+}
+
+/* --- the drawing ------------------------------------------------------------------------------ */
+
+.scene-art { display: block; width: 100%; height: 100%; overflow: visible; }
+
+.sc-sky-top { fill: var(--sky-top); }
+.sc-sky-low { fill: var(--sky-low); }
+.sc-hills { fill: var(--hills); }
+.sc-sun {
+  fill: var(--sun);
+  opacity: var(--sun-shown);
+  transform: translate(var(--sun-x), var(--sun-y)) scale(var(--sun-scale));
+  transition: transform 2.5s linear, opacity 2.5s linear;
+}
+.sc-moon {
+  opacity: var(--stars);
+  transform: translate(var(--moon-x), var(--moon-y));
+  transition: transform 2.5s linear, opacity 2.5s linear;
+}
+.sc-stars { opacity: var(--stars); transition: opacity 2.5s linear; }
+.sc-stars circle:nth-child(odd) { animation: sc-twinkle 3.6s ease-in-out infinite; }
+.sc-stars circle:nth-child(3n) { animation-delay: -1.7s; }
+@keyframes sc-twinkle { 50% { opacity: 0.35; } }
+
+/* Morning: a few birds fly across. Day: one slow cloud. */
+.sc-birds { opacity: var(--birds); transition: opacity 2.5s linear; }
+.sc-flock { animation: sc-fly 17s linear infinite; }
+.sc-flock.b { animation-duration: 23s; animation-delay: -9s; }
+@keyframes sc-fly {
+  0% { transform: translate(-110px, 14px); }
+  50% { transform: translate(80px, -10px); }
+  100% { transform: translate(270px, 6px); }
+}
+.sc-cloud { opacity: var(--cloud); animation: sc-drift 120s linear infinite; animation-delay: -34s; transition: opacity 2.5s linear; }
+@keyframes sc-drift { from { transform: translateX(-50px); } to { transform: translateX(290px); } }
+
+/* The weather outside, when the weather action has told it lately. */
+.sc-overcast { opacity: 0; fill: #B8C2CC; fill: color-mix(in srgb, var(--sky-top) 40%, #CBD3DA); transition: opacity 1.5s ease; }
+.sc-rain, .sc-snow, .sc-fog { opacity: 0; transition: opacity 1.5s ease; }
+[data-weather="cloud"] .sc-overcast, [data-weather="rain"] .sc-overcast,
+[data-weather="storm"] .sc-overcast, [data-weather="snow"] .sc-overcast { opacity: 1; }
+[data-weather="partly"] .sc-cloud { opacity: 1; }
+[data-weather="cloud"] .sc-sun, [data-weather="rain"] .sc-sun, [data-weather="storm"] .sc-sun,
+[data-weather="snow"] .sc-sun, [data-weather="fog"] .sc-sun { opacity: calc(var(--sun-shown) * 0.3); }
+[data-weather="cloud"] .sc-moon, [data-weather="rain"] .sc-moon, [data-weather="storm"] .sc-moon,
+[data-weather="snow"] .sc-moon, [data-weather="fog"] .sc-moon { opacity: calc(var(--stars) * 0.3); }
+[data-weather="cloud"] .sc-stars, [data-weather="rain"] .sc-stars, [data-weather="storm"] .sc-stars,
+[data-weather="snow"] .sc-stars, [data-weather="fog"] .sc-stars { opacity: 0; }
+[data-weather="rain"] .sc-rain, [data-weather="storm"] .sc-rain { opacity: 0.9; animation: sc-rain 0.6s linear infinite; }
+[data-weather="storm"] .sc-rain { animation-duration: 0.42s; }
+@keyframes sc-rain { to { transform: translate(-15px, 40px); } }
+[data-weather="snow"] .sc-snow { opacity: 0.95; animation: sc-snow 5s linear infinite; }
+@keyframes sc-snow { to { transform: translateY(40px); } }
+[data-weather="fog"] .sc-fog { opacity: 0.55; }
+
+/* The wall clock shows the real time. */
+.sc-hand-hour, .sc-hand-min { transform-origin: 1000px 170px; transition: transform 0.6s ease; }
+.sc-hand-hour { transform: rotate(var(--hour-turn)); }
+.sc-hand-min { transform: rotate(var(--minute-turn)); }
+.sc-hand-sec { transform-origin: 1000px 170px; animation: sc-tick 60s linear infinite; animation-delay: var(--second-start); }
+@keyframes sc-tick { to { transform: rotate(360deg); } }
+html.calm .sc-hand-sec { display: none; }
+
+.sc-steam { animation: sc-steam 3s infinite; }
+.sc-steam.b { animation-delay: 1.2s; }
+@keyframes sc-steam {
+  0% { opacity: 0; transform: translateY(6px); }
+  50% { opacity: 0.7; }
+  100% { opacity: 0; transform: translateY(-8px); }
+}
+html.calm .sc-steam { opacity: 0.5; }
+
+/* The lamp is off until the assistant listens. */
+.sc-cone { fill: #FFE9A8; opacity: 0; transition: opacity 0.35s ease, fill 0.2s ease; }
+.sc-bulb { fill: #C9C3B4; transition: fill 0.2s ease; }
+.sc-wave { opacity: 0; }
+.sc-mute-tag { opacity: 0; transition: opacity 0.2s ease; }
+.sc-shackle { transform-origin: 1102px 296px; transform: translateY(-9px) rotate(18deg); transition: transform 0.3s ease; }
+.is-locked .sc-shackle { transform: none; }
+
+/* --- the person: the parts that only show in some poses ----------------------------------------- */
+
+.ch-head { transform-origin: 660px 452px; transition: transform 0.35s ease; }
+.ch-pupils { transition: transform 0.25s ease; }
+.ch-lid { transform: scaleY(0); }
+.ch-brows path { transform-box: fill-box; transform-origin: center; transition: transform 0.25s ease; }
+.ch-mouth > * { opacity: 0; transition: opacity 0.12s ease; }
+.ch-mouth > .ch-mouth-smile { opacity: 1; }
+.ch-mouth-talk { transform-origin: 660px 430px; }
+.ch-arm, .ch-arm-shh, .ch-arm-hold { transition: opacity 0.2s ease; }
+.ch-arm-shh, .ch-arm-hold, .ch-what, .ch-mic-glow { opacity: 0; }
+
+/* --- the person: one pose for each thing the assistant is doing ---------------------------------
+   "poses" is on the home screen and on every small drawing of the person. */
+
+.ch-arm-l { transform-origin: 614px 496px; }
+.ch-arm-r { transform-origin: 706px 496px; }
+.ch-mic-glow { transform-box: fill-box; transform-origin: center; transition: opacity 0.15s ease, transform 0.1s linear; }
+.ch-mic { transition: fill 0.15s ease; }
+.ch-what { transform-box: fill-box; transform-origin: center bottom; transition: opacity 0.2s ease; }
+
+/* Idle: works quietly. The head moves a little, the eyes are on the laptop
+   and blink now and then, and the hands type a few keys every few seconds. */
+.poses[data-state="idle"] .ch-head { animation: ch-idle-head 7s ease-in-out infinite; }
+@keyframes ch-idle-head {
+  0%, 100% { transform: rotate(-1.2deg) translateY(0.6px); }
+  50% { transform: rotate(1.4deg) translateY(1.6px); }
+}
+.poses[data-state="idle"] .ch-pupils { transform: translateY(2px); }
+.poses .ch-lid { animation: ch-blink 5.3s infinite; }
+@keyframes ch-blink { 0%, 93.5%, 100% { transform: scaleY(0); } 96.5% { transform: scaleY(1); } }
+.poses[data-state="idle"] .ch-arm-l { animation: ch-type-a-little 6.4s ease-in-out infinite; }
+.poses[data-state="idle"] .ch-arm-r { animation: ch-type-a-little 6.4s ease-in-out infinite 0.16s; }
+@keyframes ch-type-a-little {
+  0%, 22%, 100% { transform: rotate(0deg); }
+  4%, 12%, 20% { transform: rotate(1.6deg); }
+  8%, 16% { transform: rotate(-1deg); }
+}
+
+/* Listening: looks up at you, the lamp is on and the headset microphone lights. */
+.poses[data-state="listening"] .ch-head { transform: translateY(-3px) rotate(-2.5deg); }
+.poses[data-state="listening"] .ch-pupils { transform: translateY(-1.6px); }
+.poses[data-state="listening"] .ch-brows path { transform: translateY(-2.2px); }
+.poses[data-state="listening"] .ch-mic { fill: #FFE07A; }
+.poses[data-state="listening"] .ch-mic-glow {
+  opacity: calc(0.5 + var(--level) * 0.5);
+  transform: scale(calc(1 + var(--level) * 0.9));
+}
+.poses[data-state="listening"] .sc-cone, .poses[data-state="thinking"] .sc-cone,
+.poses[data-state="speaking"] .sc-cone { opacity: var(--glow); }
+.poses[data-state="listening"] .sc-bulb, .poses[data-state="thinking"] .sc-bulb,
+.poses[data-state="speaking"] .sc-bulb { fill: #FFE27A; }
+
+/* Thinking: looks down and types. */
+.poses[data-state="thinking"] .ch-head { transform: translateY(2.5px) rotate(2deg); }
+.poses[data-state="thinking"] .ch-pupils { transform: translateY(2.6px); }
+.poses[data-state="thinking"] .ch-lid { animation: none; transform: scaleY(0.36); }
+.poses[data-state="thinking"] .ch-brows path { transform: translateY(1px); }
+.poses[data-state="thinking"] .ch-mouth > * { opacity: 0; }
+.poses[data-state="thinking"] .ch-mouth > .ch-mouth-flat { opacity: 1; }
+.poses[data-state="thinking"] .ch-arm-l { animation: ch-type 0.3s ease-in-out infinite alternate; }
+.poses[data-state="thinking"] .ch-arm-r { animation: ch-type 0.3s ease-in-out infinite alternate -0.15s; }
+@keyframes ch-type { from { transform: rotate(-1.4deg); } to { transform: rotate(2.2deg); } }
+
+/* Speaking: looks at you, the mouth moves with the voice, the radio shows sound waves. */
+.poses[data-state="speaking"] .ch-head { animation: ch-speak-head 2.6s ease-in-out infinite; }
+@keyframes ch-speak-head {
+  0%, 100% { transform: translateY(-1.5px) rotate(-1.2deg); }
+  50% { transform: translateY(-0.5px) rotate(1.2deg); }
+}
+.poses[data-state="speaking"] .ch-pupils { transform: translateY(-0.8px); }
+.poses[data-state="speaking"] .ch-brows path { transform: translateY(-1px); }
+.poses[data-state="speaking"] .ch-mouth > * { opacity: 0; }
+.poses[data-state="speaking"] .ch-mouth > .ch-mouth-talk {
+  opacity: 1;
+  transform: scaleY(calc(0.2 + var(--level) * 1.2));
+  transition: transform 0.07s linear;
+}
+/* No voice level arrives (a phone before its sound starts): the mouth moves by itself. */
+.poses.no-level[data-state="speaking"] .ch-mouth > .ch-mouth-talk { animation: ch-talk 0.32s ease-in-out infinite alternate; }
+@keyframes ch-talk { from { transform: scaleY(0.25); } to { transform: scaleY(1.15); } }
+.poses[data-state="speaking"] .sc-wave { animation: sc-wave 1.2s ease-out infinite; }
+.poses[data-state="speaking"] .sc-wave.b { animation-delay: 0.18s; }
+.poses[data-state="speaking"] .sc-wave.c { animation-delay: 0.36s; }
+@keyframes sc-wave { 0% { opacity: 0; } 30% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Holding up a paper (an answer card). */
+.poses.pose-hold .ch-arm-r { opacity: 0; }
+.poses.pose-hold .ch-arm-hold { opacity: 1; }
+
+/* Silent mode: a finger on the lips, and a mute tag on the radio. */
+.poses.pose-shh .ch-arm-r { opacity: 0; }
+.poses.pose-shh .ch-arm-shh { opacity: 1; }
+.poses.pose-shh .ch-head { animation: none; transform: none; }       /* the finger stays on the lips */
+.poses.pose-shh .ch-pupils { transform: translateY(-0.8px); }
+.poses.pose-shh .ch-mouth > * { opacity: 0; }
+.poses.pose-shh .ch-mouth > .ch-mouth-flat { opacity: 1; }
+.poses.is-silent .sc-mute-tag { opacity: 1; }
+.poses.is-silent .sc-wave { animation: none; opacity: 0; }
+
+/* Something went wrong, or there is no internet: looks puzzled. */
+.poses.is-puzzled[data-state="idle"] .ch-head, .poses.is-puzzled[data-state="thinking"] .ch-head { animation: none; transform: rotate(7deg) translateX(2px); }
+.poses.is-puzzled[data-state="idle"] .ch-pupils, .poses.is-puzzled[data-state="thinking"] .ch-pupils { transform: translate(1.4px, -1.4px); }
+.poses.is-puzzled[data-state="idle"] .ch-lid, .poses.is-puzzled[data-state="thinking"] .ch-lid { animation: ch-blink 5.3s infinite; transform: scaleY(0); }
+.poses.is-puzzled[data-state="idle"] .ch-brow-l, .poses.is-puzzled[data-state="thinking"] .ch-brow-l { transform: translateY(-3px) rotate(-9deg); }
+.poses.is-puzzled[data-state="idle"] .ch-brow-r, .poses.is-puzzled[data-state="thinking"] .ch-brow-r { transform: translateY(1px) rotate(7deg); }
+.poses.is-puzzled[data-state="idle"] .ch-mouth > *, .poses.is-puzzled[data-state="thinking"] .ch-mouth > * { opacity: 0; }
+.poses.is-puzzled[data-state="idle"] .ch-mouth > .ch-mouth-puzzled, .poses.is-puzzled[data-state="thinking"] .ch-mouth > .ch-mouth-puzzled { opacity: 1; }
+.poses.is-puzzled[data-state="idle"] .ch-arm, .poses.is-puzzled[data-state="thinking"] .ch-arm { animation: none; }
+.poses.is-puzzled[data-state="idle"] .ch-what, .poses.is-puzzled[data-state="thinking"] .ch-what { opacity: 1; animation: ch-what 2.2s ease-in-out infinite; }
+@keyframes ch-what { 0%, 100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-4px) rotate(5deg); } }
+
+/* Refused: shakes the head, and the lamp is red for two seconds. */
+.poses.is-blocked .ch-head { animation: ch-shake 0.5s ease-in-out 3; transform: none; }
+@keyframes ch-shake {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  25% { transform: translateX(-5px) rotate(-5deg); }
+  75% { transform: translateX(5px) rotate(5deg); }
+}
+.poses.is-blocked .ch-pupils { transform: none; }
+.poses.is-blocked .ch-lid { animation: none; transform: scaleY(0); }
+.poses.is-blocked .ch-brow-l { transform: translateY(1px) rotate(13deg); }
+.poses.is-blocked .ch-brow-r { transform: translateY(1px) rotate(-13deg); }
+.poses.is-blocked .ch-mouth > * { opacity: 0; animation: none; }
+.poses.is-blocked .ch-mouth > .ch-mouth-flat { opacity: 1; }
+.poses.is-blocked .ch-what { opacity: 0; animation: none; }
+.poses.is-blocked .ch-arm { animation: none; }
+.poses.is-blocked .sc-cone { fill: #E4572E; opacity: 0.45; }
+.poses.is-blocked .sc-bulb { fill: #FF6A4D; }
+
+/* Reduce motion: the pose still changes with the state, but nothing moves by itself. */
+html.calm .poses[data-state="speaking"] .ch-mouth > .ch-mouth-talk { transform: none; }
+html.calm .poses[data-state="speaking"] .sc-wave { opacity: 0.9; }
+html.calm .poses.is-silent .sc-wave { opacity: 0; }
+html.calm .poses[data-state="listening"] .ch-mic-glow { opacity: 0.8; transform: none; }
+
+/* --- the room on a wide screen ------------------------------------------------------------------ */
+
+.stagebox { display: contents; }
+
+@media (min-width: 960px) and (min-height: 560px) {
+  #screen-home {
+    --sw: min(100vw, calc(100dvh * 1.6));       /* the drawing: as large as fits */
+    --u: calc(var(--sw) / 1280);
+    --sh: calc(var(--sw) * 0.625);
+    --rl: calc((100vw - var(--sw)) / 2);
+    --rt: calc((100dvh - var(--sh)) / 2);
+  }
+  #screen-home.active {
+    display: block;
+    position: fixed;
+    inset: 0;
+    padding: 0;
+    overflow: hidden;
+    /* Where the window is wider or taller than the drawing, the wall and the desk go on. */
+    background: linear-gradient(to bottom,
+      var(--wall) 0, var(--wall) calc(var(--rt) + 580 * var(--u)),
+      #B9773F 0, #B9773F calc(var(--rt) + 614 * var(--u)),
+      #6E4421 0);
+  }
+  .room { position: absolute; left: var(--rl); top: var(--rt); width: var(--sw); height: var(--sh); }
+  .scene-wide { position: absolute; inset: 0; }
+  .scene-narrow, .room .obj-lamp-narrow { display: none; }
+
+  /* The status line along the top of the wall */
+  .strip {
+    position: absolute;
+    left: calc(70 * var(--u)); right: calc(60 * var(--u)); top: calc(18 * var(--u));
+    height: calc(34 * var(--u));
+    font-size: max(11px, calc(14 * var(--u)));
+  }
+  .strip .strip-time { display: none; }          /* the wall clock shows the time */
+
+  /* The front of the desk: what was said, and the reply in large text */
+  .deskfront {
+    position: absolute;
+    left: calc(70 * var(--u)); top: calc(626 * var(--u));
+    width: calc(900 * var(--u)); height: calc(114 * var(--u));
+  }
+  .heard-row { font-size: max(13px, calc(18 * var(--u))); }
+  .reply { font-size: max(22px, calc(44 * var(--u))); }
+  .reply[data-size="m"] { font-size: max(18px, calc(31 * var(--u))); line-height: 1.14; }
+  .reply[data-size="s"] { font-size: max(15px, calc(21 * var(--u))); line-height: 1.24; font-weight: 500; }
+
+  .home-controls {
+    position: absolute;
+    left: calc(var(--rl) + 70 * var(--u)); top: calc(var(--rt) + 746 * var(--u));
+    width: calc(900 * var(--u)); height: calc(44 * var(--u));
+    display: flex;
+    gap: calc(12 * var(--u));
+  }
+  .home-controls .command-bar { flex: 1; height: 100%; min-height: 34px; }
+  .home-controls .talk-button { height: 100%; min-height: 34px; padding: 0 16px; margin: 0; width: auto; border-radius: 8px; }
+  .home-controls .talk-words small { display: none; }
+
+  /* The objects: a see-through button over each thing, with its label */
+  .obj { position: absolute; }
+  .obj-label {
+    position: absolute;
+    min-height: max(34px, calc(40 * var(--u)));
+    padding: 0 calc(15 * var(--u));
+    font-size: max(12.5px, calc(15 * var(--u)));
+  }
+  .obj-papers { left: calc(86 * var(--u)); top: calc(470 * var(--u)); width: calc(196 * var(--u)); height: calc(116 * var(--u)); }
+  .obj-papers .obj-label { left: calc(26 * var(--u)); top: calc(6 * var(--u)); }
+  .obj-camera { left: calc(924 * var(--u)); top: calc(232 * var(--u)); width: calc(104 * var(--u)); height: calc(112 * var(--u)); }
+  .obj-camera .obj-label { left: calc(4 * var(--u)); top: 0; }
+  .obj-padlock { left: calc(1050 * var(--u)); top: calc(204 * var(--u)); width: calc(84 * var(--u)); height: calc(140 * var(--u)); }
+  .obj-padlock .obj-label { left: calc(2 * var(--u)); top: 0; }
+  .obj-drawer { left: calc(1006 * var(--u)); top: calc(636 * var(--u)); width: calc(218 * var(--u)); height: calc(118 * var(--u)); }
+  .obj-drawer .obj-label { left: calc(64 * var(--u)); top: calc(54 * var(--u)); }
+  .obj-radio { left: calc(1036 * var(--u)); top: calc(396 * var(--u)); width: calc(224 * var(--u)); height: calc(188 * var(--u)); }
+  .obj-radio .obj-label { left: calc(8 * var(--u)); top: calc(48 * var(--u)); }
+  .obj-lamp { left: calc(362 * var(--u)); top: calc(348 * var(--u)); width: calc(132 * var(--u)); height: calc(236 * var(--u)); }
+  .obj-lamp .obj-label { right: calc(100% + 2 * var(--u)); top: calc(84 * var(--u)); }
+
+  /* The speech bubble, beside the person's head */
+  .bubble {
+    position: absolute;
+    z-index: 4;
+    left: calc(752 * var(--u)); top: calc(384 * var(--u));
+    width: max(210px, calc(262 * var(--u)));
+    max-height: calc(190 * var(--u));
+    font-size: max(13px, calc(17 * var(--u)));
+  }
+  .bubble::before { left: -9px; bottom: 12px; }
+
+  /* Answer cards: a small pile of papers the person holds up. The newest is on
+     top and open; of the older ones only the heading shows. */
+  .answer-cards {
+    position: absolute;
+    left: calc(748 * var(--u)); bottom: calc(190 * var(--u));
+    width: max(236px, calc(292 * var(--u)));
+  }
+  .has-cards .bubble { top: calc(352 * var(--u)); }
+  .has-cards .bubble-say { -webkit-line-clamp: 2; }
+  .acard:first-child { max-height: max(150px, calc(196 * var(--u))); overflow-y: auto; transform: rotate(-0.7deg); }
+  .acard:not(:first-child) { padding-bottom: 2px; transform: translateX(calc(6 * var(--u))) rotate(0.6deg); }
+  .acard:not(:first-child) > :not(.acard-head) { display: none; }
+  .acard:not(:first-child) .acard-head { margin-bottom: 2px; }
+
+  body[data-screen="home"] #nav { display: none; }      /* in the room, the objects are the way around */
+}
+
+/* --- pieces that look the same at every size ------------------------------------------------------ */
+
+.strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  color: var(--on-wall);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-weight: 600;
+  z-index: 1;
+}
+.strip-state { display: inline-flex; align-items: center; gap: 0.9em; min-width: 0; }
+.state-dot { width: 0.86em; height: 0.86em; border-radius: 50%; background: #8FA3B5; flex: none; transition: background 0.2s ease; }
+[data-state="listening"] .state-dot, [data-state="thinking"] .state-dot, [data-state="speaking"] .state-dot { background: #FFE9A8; }
+html[data-theme="light"] .state-dot { background: #5C6B7A; }
+html[data-theme="light"] [data-state="listening"] .state-dot, html[data-theme="light"] [data-state="thinking"] .state-dot,
+html[data-theme="light"] [data-state="speaking"] .state-dot { background: #B4530F; }
+.state-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip-items { display: inline-flex; align-items: center; gap: 1.3em; font-size: 0.86em; white-space: nowrap; }
+.strip-item { display: inline-flex; align-items: center; gap: 0.45em; }
+.strip-item b { font-weight: 700; }
+.strip-btn {
+  min-height: 30px;
+  padding: 0 0.8em;
+  border: 2px solid currentColor;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.strip-btn:hover { background: var(--on-wall); color: var(--wall); }
+.strip-btn.is-off { background: var(--red-dark); border-color: var(--red-dark); color: #FBF7EC; }
+.strip .low b { text-decoration: underline; }
+@media (max-width: 1239px) { .strip-meter { display: none; } }
+
+.deskfront { color: #FBF7EC; display: flex; flex-direction: column; gap: 0.3em; overflow: hidden; z-index: 2; }
+.heard-row { display: flex; align-items: baseline; gap: 14px; color: #F3D9B8; min-height: 1.4em; }
+.heard { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.heard-row .chips { flex: none; max-width: 55%; flex-wrap: nowrap; overflow: hidden; }
+#t-heard.partial { font-style: italic; }
+.understood { font-size: 0.82rem; color: #F3D9B8; }
+.understood b { color: #FBF7EC; }
+.reply {
+  font-family: var(--display);
+  font-weight: 700;
+  line-height: 1.08;
+  overflow-y: auto;
+  scrollbar-width: none;
+  text-wrap: pretty;
+}
+.reply::-webkit-scrollbar { display: none; }
+.reply .w, .heard .w { animation: word-in 0.3s ease both; }
+@keyframes word-in { from { opacity: 0; } }
+.reply.streaming::after {
+  content: "";
+  display: inline-block;
+  width: 0.28em; height: 0.82em;
+  margin-left: 0.14em;
+  vertical-align: -0.06em;
+  background: #FFE9A8;
+  animation: blink 0.9s steps(2) infinite;
+}
+@keyframes blink { 50% { opacity: 0; } }
+
+/* Typing a command, on the front of the desk */
+.command-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px;
+  border-radius: 8px;
+  background: #FBF7EC;
+  color: #1B1B1B;
+  --focus: #0F2238;
+}
+.command-bar:focus-within { outline: 3px solid #FFD27A; outline-offset: 2px; }
+.command-bar input[type="text"] { flex: 1; min-width: 0; min-height: 0; height: 100%; border: 0; background: transparent; padding: 4px 8px; }
+.command-bar input:focus { outline: none; }
+.icon-btn {
+  flex: none;
+  height: 100%;
+  min-height: 34px;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.icon-btn svg { width: 20px; height: 20px; fill: #0F2238; }
+.icon-btn:hover { background: #E2DAC6; }
+.icon-btn.mic { background: #0F2238; }
+.icon-btn.mic svg { fill: #FBF7EC; }
+.icon-btn.mic:hover { background: #1F3A5F; }
+.icon-btn.mic.live { background: #E4572E; }
+.icon-btn.mic.live svg { fill: #1B1B1B; }
+.icon-btn.mic.muted { background: #8A2E12; }
+
+/* The big button that starts and ends a conversation (when this browser's own microphone is used) */
+.talk-button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(92vw, 420px);
+  min-height: 64px;
+  margin: 0 auto;
+  padding: 10px 20px;
+  border-radius: 10px;
+  border: 0;
+  background: #FFE27A;
+  color: #1B1B1B;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  --focus: #FBF7EC;
+}
+.talk-button[hidden] { display: none; }
+.talk-button .talk-dot { flex: none; width: 18px; height: 18px; border-radius: 50%; background: #0F2238; }
+.talk-button.on { background: #F7C9C0; }
+.talk-button.on .talk-dot { background: #8A2E12; border-radius: 4px; }
+.talk-words { display: flex; flex-direction: column; gap: 2px; }
+.talk-words b { font-size: 17px; font-family: var(--display); }
+.talk-words small { font-size: 12.5px; line-height: 1.3; }
+
+/* The objects of the room */
+.obj {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #1B1B1B;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  z-index: 2;
+  --focus: #FFD27A;
+}
+.obj-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 4px;
+  background: #FBF7EC;
+  color: #1B1B1B;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+.obj:hover .obj-label, .obj:focus-visible .obj-label { background: #1B1B1B; color: #FBF7EC; transform: translateY(-3px); }
+.obj:hover { outline: 2px dashed rgba(251, 247, 236, 0.75); outline-offset: 2px; }
+html[data-theme="light"] .obj:hover { outline-color: rgba(27, 27, 27, 0.6); }
+.obj:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+html[data-theme="light"] .obj { --focus: #0F2238; }
+
+/* The speech bubble */
+.bubble {
+  box-sizing: border-box;
+  padding: 0.8em 1.05em;
+  background: #FBF7EC;
+  color: #1B1B1B;
+  border-radius: 16px 16px 16px 4px;
+  line-height: 1.35;
+  font-weight: 600;
+  overflow-y: auto;
+  display: grid;
+  gap: 0.6em;
+}
+.bubble::before { content: ""; position: absolute; width: 18px; height: 18px; background: #FBF7EC; transform: rotate(45deg); z-index: -1; }
+.bubble > * { position: relative; }
+.bubble-say { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.bubble .notice { font-weight: 500; }
+.confirm .row { margin-top: 0.6em; }
+
+/* --- answer cards: papers ------------------------------------------------------------------------
+   The weather, a timer, a list, the battery, web results or a photo. */
+
+.answer-cards { display: flex; flex-direction: column-reverse; z-index: 3; }
+.acard {
+  position: relative;
+  padding: 8px 12px 12px;
+  border-top: 6px solid var(--edge, #2F6F73);
+  border-radius: 3px;
+  background: #FBF7EC;
+  color: #1B1B1B;
+  font-size: 13.5px;
+  line-height: 1.35;
+  animation: card-in 0.35s ease both;
+  scrollbar-width: thin;
+}
+.acard[data-kind="weather"] { --edge: #4A6FA5; }
+.acard[data-kind="timer"] { --edge: #E4572E; }
+.acard[data-kind="list"] { --edge: #D9A441; }
+.acard[data-kind="battery"] { --edge: #3E8E5A; }
+.acard[data-kind="photo"] { --edge: #0F2238; }
+.acard.leaving { animation: card-out 0.3s ease both; }
+@keyframes card-in { from { opacity: 0; transform: translateY(16px) rotate(-3deg); } }
+@keyframes card-out { to { opacity: 0; transform: translateY(12px); } }
+.acard-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.acard-head svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
+.acard-title {
+  flex: 1; min-width: 0;
+  padding: 0; border: 0; background: transparent; color: inherit;
+  font: 600 11.5px/1.4 var(--sans); letter-spacing: 0.1em; text-transform: uppercase; text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: pointer;
+}
+.acard-close { flex: none; width: 26px; height: 26px; border: 0; border-radius: 4px; background: transparent; color: inherit; font-size: 19px; line-height: 1; cursor: pointer; }
+.acard-close:hover { background: #E2DAC6; }
+.acard .life { position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; background: #1B1B1B; opacity: 0.4; transform-origin: left; animation: card-life linear both; }
+.acard:hover .life, .acard:focus-within .life { animation-play-state: paused; }
+@keyframes card-life { to { transform: scaleX(0); } }
+.acard small { color: #564F45; }
+
+.weather-now { display: flex; align-items: center; gap: 10px; }
+.weather-now > svg { width: 40px; height: 40px; fill: #4A6FA5; color: #4A6FA5; flex: none; }
+.weather-temp { font: 700 32px/1 var(--display); }
+.weather-temp sup { font-size: 0.45em; }
+.weather-sky { font-weight: 600; }
+.weather-facts { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; font-size: 12.5px; color: #564F45; }
+.weather-days { margin-top: 6px; display: grid; gap: 2px; font-size: 12.5px; }
+.weather-days small { display: inline-block; min-width: 9.5em; margin-right: 6px; text-transform: capitalize; }
+
+.timer { display: flex; align-items: center; gap: 12px; }
+.timer svg { width: 60px; height: 60px; transform: rotate(-90deg); flex: none; }
+.timer circle { fill: none; stroke-width: 8; }
+.timer .track { stroke: #E2DAC6; }
+.timer .left { stroke: #E4572E; transition: stroke-dashoffset 0.25s linear; }
+.timer-time { font: 700 30px/1 var(--display); font-variant-numeric: tabular-nums; }
+.acard.done .timer .left { stroke: #3E8E5A; }
+
+.acard ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.acard li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-top: 1px solid #E2DAC6; }
+.acard li:first-child { border-top: 0; }
+.acard li span { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.acard li small { flex: none; }
+.acard .more { color: #564F45; font-size: 12.5px; margin-top: 4px; }
+
+.gauge { display: flex; align-items: center; gap: 12px; }
+.gauge-body { position: relative; width: 84px; height: 36px; border: 3px solid #1B1B1B; border-radius: 6px; padding: 3px; flex: none; }
+.gauge-body::after { content: ""; position: absolute; right: -9px; top: 9px; width: 5px; height: 12px; border-radius: 0 3px 3px 0; background: #1B1B1B; }
+.gauge-fill { height: 100%; border-radius: 2px; background: #3E8E5A; }
+.gauge.low .gauge-fill { background: #E4572E; }
+.gauge-number { font: 700 30px/1 var(--display); }
+
+.web-result { display: block; padding: 5px 0; border-top: 1px solid #E2DAC6; color: inherit; text-decoration: none; }
+.web-result:first-of-type { border-top: 0; }
+.web-result b { display: block; text-decoration: underline; text-underline-offset: 2px; }
+.web-result:hover b { color: #8A2E12; }
+
+.photo { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: start; }
+.photo img { width: 96px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 2px; background: #101418; }
+
+/* --- the room on a narrow screen (a phone) -------------------------------------------------------- */
+
+@media not ((min-width: 960px) and (min-height: 560px)) {
+  #screen-home.active {
+    display: flex;
+    flex-direction: column;
+    padding: env(safe-area-inset-top) 0 calc(var(--nav-height) + 14px);
+    overflow: hidden;
+    background: #6E4421;
+  }
+  .room { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; background: var(--wall); scrollbar-width: none; }
+  .room::-webkit-scrollbar { display: none; }
+  .scene-wide, .room > .obj { display: none; }
+
+  .strip { order: 0; flex: none; padding: 10px 14px 6px; font-size: 11px; }
+  .strip-meter, .strip-ai, .strip-wake, .strip .wide-only { display: none; }
+  .strip-items { gap: 1em; }
+
+  .stagebox { order: 2; flex: none; display: block; position: relative; width: 100%; max-width: 560px; margin: 0 auto; }
+  .scene-narrow { display: block; aspect-ratio: 440 / 324; }
+  .obj-lamp-narrow { display: block; position: absolute; left: 4%; top: 18%; width: 30%; height: 74%; }
+  .obj-lamp-narrow .obj-label { position: absolute; left: 0; top: 0; min-height: 36px; padding: 0 12px; font-size: 13px; }
+
+  .bubble { position: absolute; z-index: 4; right: 8px; top: 6px; max-width: 56%; font-size: 13.5px; padding: 8px 12px; }
+  .bubble::before { left: 30%; bottom: -7px; }
+  .bubble-say { -webkit-line-clamp: 2; }
+  .bubble.is-long { position: relative; right: auto; top: auto; max-width: none; margin: 10px 14px 4px; font-size: 15px; }
+  .bubble.is-long::before { left: 46%; top: -7px; bottom: auto; }
+
+  .deskfront { order: 4; flex: 1 0 auto; padding: 14px 16px 10px; background: #6E4421; border-top: 0; }
+  .heard-row { font-size: 14.5px; flex-wrap: wrap; }
+  .heard { white-space: normal; flex-basis: 100%; }
+  .heard-row .chips { max-width: 100%; flex-wrap: wrap; }
+  .reply { font-size: 27px; overflow: visible; }
+  .reply[data-size="m"] { font-size: 21px; line-height: 1.16; }
+  .reply[data-size="s"] { font-size: 16.5px; line-height: 1.3; font-weight: 500; }
+
+  .answer-cards { order: 5; flex: none; flex-direction: column; gap: 10px; padding: 0 14px 14px; background: #6E4421; }
+  .answer-cards:empty { display: none; }
+
+  .home-controls { flex: none; display: grid; gap: 8px; padding: 8px 12px 0; background: #6E4421; }
+  .home-controls .command-bar { height: 46px; }
+}

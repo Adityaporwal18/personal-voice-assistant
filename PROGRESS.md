@@ -165,3 +165,8 @@ Tests at the end of this run: all pass, the slow ones with the real models inclu
 - Real checks with Claude switched off (2 December 2026). Free only mode: the right action in 30 of 31 live checks (the one miss: the offline model chose "describe" instead of "identify" for a camera question). Auto mode with an invalid Claude key: 12 of 12, answered by Gemini. The spoken path (speech to text, Gemini, voice): 2.3 s from the last word to the first sound (median of 6).
 - A second Free only run an hour later, while Gemini answered "high demand" to every request: again 30 of 31, answered by Groq (7) and the offline model (21), at 5 to 15 s per reply.
 - Fixed on the way: a stuck service is given up after 12 s instead of 40, a busy free service rests only as long as it asks instead of five minutes, and a service that keeps failing is asked less often.
+
+## The Study
+
+- 1. The scene: the home screen is the drawn study (window, pinboard, clock, shelf, desk, lamp, person, papers, mug, radio, drawer), with what was said and the reply on the front of the desk. The sphere, the glass look and the three colour themes are removed.
+- Checked in a headless browser at laptop and phone size with a pretend AI: the room, a reply, a weather card and a timer card, and all four other screens open. All tests pass.

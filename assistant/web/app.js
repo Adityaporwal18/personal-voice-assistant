@@ -4,8 +4,7 @@
 //   - normal requests to /api/... (each one carries this device's token)
 //   - one live connection (/ws) on which the backend pushes events and sound
 
-import { Orb } from "./orb.js";
-import { Sphere } from "./sphere.js";
+import { Scene, objectIcon } from "./scene.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (ch) => (
@@ -28,19 +27,14 @@ const store = {
   cardsThisExchange: 0,
 };
 
-// The particle sphere. A browser that cannot draw it (no WebGL) gets the flat orb.
-function makeOrb() {
-  const sphere = Sphere.make($("sphere"));
-  if (sphere) return sphere;
-  $("sphere").hidden = true;
-  $("orb").hidden = false;
-  const flat = new Orb($("orb"));
-  flat.block = () => {};
-  flat.setCalm = () => {};
-  flat.stats = () => ({ points: 0, startedWith: 0, fps: 0, webgl: false });
-  return flat;
-}
-const orb = makeOrb();
+// The study: the room on the home screen. The person at the desk shows what
+// the assistant is doing.
+const scene = new Scene({ root: $("screen-home"), wide: $("scene-wide"), narrow: $("scene-narrow") });
+// True when the whole room is shown (a laptop). On a phone the pieces stand under each other.
+const wideLayout = window.matchMedia("(min-width: 960px) and (min-height: 560px)");
+document.querySelectorAll(".nav-icon[data-icon]").forEach((holder) => {
+  holder.innerHTML = objectIcon(holder.dataset.icon);
+});
 
 // --- talking to the backend ----------------------------------------------------
 
@@ -107,7 +101,7 @@ async function start() {
     await loadState();
   }
   localStorage.setItem("token", store.token);
-  playIntro();
+  routeFromHash();
   connect();
   refreshSystem();
   setInterval(refreshSystem, 5000);
@@ -123,19 +117,19 @@ async function loadState() {
   store.me = store.info.device;
   store.serverState = store.info.state;
   applyLook(store.info.look);
-  applyIdentity(store.info.name, store.info.accent);
+  applyIdentity(store.info.name);
   renderBadges();
   renderParts();
   renderSecurity();
   showPending(store.info.pending);
-  updateOrb();
+  updateScene();
   // Controls that only work on the laptop are switched off on a phone.
   document.querySelectorAll(".laptop-only").forEach((el) => { el.disabled = !store.me.local; });
   document.querySelectorAll(".laptop-only-block").forEach((el) => el.classList.toggle("off", !store.me.local));
 }
 
-// The look: light or dark, and how much may move. "Reduce motion" is on when it
-// is switched on in Settings, or when the system asks for less motion.
+// The look: a light or a dark room, and how much may move. "Reduce motion" is
+// on when it is switched on in Settings, or when the system asks for less motion.
 const systemCalm = window.matchMedia("(prefers-reduced-motion: reduce)");
 const isCalm = () => !!store.look.calm || systemCalm.matches;
 
@@ -144,31 +138,19 @@ function applyLook(look) {
   const root = document.documentElement;
   root.dataset.theme = store.look.light ? "light" : "dark";
   root.classList.toggle("calm", isCalm());
-  $("theme-color").content = store.look.light ? "#edf1f6" : "#05080d";
-  orb.setCalm(isCalm());
-  orb.refreshColor();
+  scene.setCalm(isCalm());
+  scene.setLight(store.look.light);
+  $("theme-color").content = scene.wall;
 }
 systemCalm.addEventListener("change", () => applyLook());
+// The browser's own bar takes the colour of the wall.
+scene.onPhase = () => { $("theme-color").content = scene.wall; };
 
-// The start: the points fly in and form the sphere, with the assistant's name.
-function playIntro() {
-  if (isCalm()) return;
-  $("intro-name").textContent = store.info?.name || "Assistant";
-  const intro = $("intro");
-  intro.classList.remove("show");
-  void intro.offsetWidth;              // lets the animation start again
-  intro.classList.add("show");
-  // Once only: without this it would play again every time Home is opened.
-  intro.addEventListener("animationend", () => intro.classList.remove("show"), { once: true });
-}
-
-function applyIdentity(name, accent) {
+function applyIdentity(name) {
   document.title = name;
-  document.documentElement.dataset.accent = accent;
-  orb.refreshColor();
   $("command-input").placeholder = store.me.local
     ? `Type a command, or say "Hey ${name}"`
-    : "Type a command, or tap the mic";
+    : "Type a command, or tap the lamp";
 }
 
 // --- the live connection --------------------------------------------------------------
@@ -207,7 +189,7 @@ function onEvent(event) {
   switch (event.type) {
     case "hello":
       store.serverState = event.state;
-      updateOrb();
+      updateScene();
       connectionBack();
       break;
     case "sound_next":
@@ -221,17 +203,15 @@ function onEvent(event) {
       if (mine(event) && !event.on) endConversation(false);
       break;
     case "state":
-      if (mine(event)) { store.serverState = event.state; updateOrb(); }
+      if (mine(event)) { store.serverState = event.state; updateScene(); }
       break;
     case "level":
-      if (store.serverState === "listening") orb.setLevel(event.level);
+      // How loud the microphone is while listening, and the voice while speaking.
+      if (store.serverState === "listening" || store.serverState === "speaking") scene.setLevel(event.level);
       break;
     case "partial":
       // The words so far, while the user is still speaking.
-      if (mine(event) && currentState() === "listening") {
-        showWords($("t-heard"), `${event.text} …`);
-        $("t-heard").classList.add("partial");
-      }
+      if (mine(event) && currentState() === "listening") showHeard(`${event.text} …`, true);
       break;
     case "heard":
       if (mine(event)) beginExchange(event.text);
@@ -240,14 +220,14 @@ function onEvent(event) {
       if (mine(event)) appendReply(event.text);
       break;
     case "reply_reset":
-      if (mine(event)) { store.replyText = ""; $("t-reply").textContent = ""; }
+      if (mine(event)) { store.replyText = ""; $("t-reply").textContent = ""; say(""); }
       break;
     case "action":
       // Chips are drawn from the final reply. A card is shown as soon as its
-      // action is done, and a refused action makes the sphere flash red.
+      // action is done, and a refused action makes the person shake their head.
       if (!mine(event)) break;
       if (event.card) { addCard(event.card); store.cardsThisExchange += 1; }
-      if (event.status === "blocked" || event.status === "denied") showBlocked();
+      if (event.status === "blocked" || event.status === "denied") showBlocked(event.message);
       break;
     case "reply":
       if (mine(event)) finishExchange(event);
@@ -256,7 +236,7 @@ function onEvent(event) {
       if (mine(event)) { stopSound(); $("t-reply").classList.remove("streaming"); }
       break;
     case "rejected":
-      if (mine(event)) showBlocked();
+      if (mine(event)) showBlocked("I did not recognise your voice.");
       if (mine(event)) notice(event.pin_needed
         ? "Three voice checks in a row failed. Voice commands are off until you type your PIN on the Security screen."
         : `I did not recognise your voice (score ${Number(event.score).toFixed(2)}). Open Security and type your PIN to continue.`);
@@ -273,7 +253,7 @@ function onEvent(event) {
       break;
     case "settings":
       if (event.look) applyLook(event.look);
-      applyIdentity(event.name, event.accent);
+      applyIdentity(event.name);
       $("p-mode").textContent = event.mode;
       if (store.info && event.silent !== undefined) {
         store.info.silent_mode = event.silent;
@@ -299,7 +279,8 @@ function onEvent(event) {
       break;
     case "health":
       // The microphone or the wake listener was restarted, or could not be.
-      toast(event.detail, event.status !== "done");
+      if (event.status === "done") toast(event.detail);
+      else problem(event.detail);
       break;
     case "learned":
       if (mine(event)) toast(`Learned for next time: "${event.heard}" means "${event.meant}".`);
@@ -308,7 +289,7 @@ function onEvent(event) {
       showStopped();
       break;
     case "error":
-      toast(event.message, true);
+      problem(event.message);
       break;
   }
 }
@@ -335,26 +316,42 @@ function showWords(element, text) {
   element.append(fresh);
 }
 
+// What the user said, on the front of the desk.
+function showHeard(text, partial = false) {
+  showWords($("t-heard"), text);
+  $("t-heard").classList.toggle("partial", partial);
+  $("t-heard-label").hidden = !text;
+}
+
+// The reply is set in large type. A longer reply gets smaller type, so it still fits.
+function sizeReply() {
+  const length = $("t-reply").textContent.length;
+  $("t-reply").dataset.size = length <= 34 ? "l" : length <= 96 ? "m" : "s";
+}
+
 function beginExchange(heard) {
-  showWords($("t-heard"), heard);
-  $("t-heard").classList.remove("partial");
+  showHeard(heard);
   store.cardsThisExchange = 0;
   $("t-understood").hidden = true;
   $("t-reply").textContent = "";
   $("t-reply").classList.add("streaming");
   $("t-actions").innerHTML = "";
-  $("t-notice").hidden = true;
+  notice("");
+  say("");
   $("t-confirm").hidden = true;
   store.replyText = "";
+  renderBubble();
 }
 
 function appendReply(piece) {
   store.replyText += piece;
   showWords($("t-reply"), store.replyText);
+  sizeReply();
   $("t-reply").classList.add("streaming");
-  // Keep the newest words in view (on a phone the whole stage scrolls).
-  $("transcript").scrollTop = $("transcript").scrollHeight;
-  if (!$("answer-cards").childElementCount) $("flow").scrollTop = $("flow").scrollHeight;
+  // Keep the newest words in view.
+  $("t-reply").scrollTop = $("t-reply").scrollHeight;
+  if (!wideLayout.matches && !$("answer-cards").childElementCount) $("room").scrollTop = $("room").scrollHeight;
+  renderBubble();
 }
 
 function chipsHtml(actions) {
@@ -364,9 +361,11 @@ function chipsHtml(actions) {
 }
 
 function finishExchange(reply) {
-  if (reply.heard !== undefined && reply.heard !== "" ) showWords($("t-heard"), reply.heard);
+  if (reply.heard !== undefined && reply.heard !== "") showHeard(reply.heard);
   $("t-heard").classList.remove("partial");
   showWords($("t-reply"), reply.text || "");
+  store.replyText = reply.text || "";
+  sizeReply();
   $("t-reply").classList.remove("streaming");
   // Cards normally arrive one by one as each action finishes. Without the live
   // connection they come with the reply.
@@ -374,8 +373,11 @@ function finishExchange(reply) {
   if (!store.cardsThisExchange) for (const action of actions) if (action.card) addCard(action.card);
   store.cardsThisExchange = 0;
   if (reply.ui?.clear_cards) clearCards();
-  if (actions.some((action) => action.status === "blocked" || action.status === "denied")) showBlocked();
-  else if (actions.some((action) => action.status === "failed")) uiSound("error");
+  const refused = actions.find((action) => action.status === "blocked" || action.status === "denied");
+  const failed = actions.find((action) => action.status === "failed");
+  if (refused) showBlocked(refused.message);
+  else if (failed) { uiSound("error"); say(failed.message || reply.text, "problem", 8000); }
+  else if (reply.ui?.problem) say(reply.text, "problem", 9000);        // no AI service could answer
   else if (actions.some((action) => action.status === "done")) uiSound("done");
   // When a misheard name was repaired, show what the command became.
   $("t-understood").hidden = !reply.understood;
@@ -395,62 +397,105 @@ function showPending(pending) {
   const waiting = pending && pending.device === store.me.id;
   $("t-confirm").hidden = !waiting;
   if (waiting) $("t-confirm-text").textContent = `Should I ${pending.what}?`;
+  renderBubble();
 }
 
-// Small signs under the orb: things the user should not forget are switched on.
+// Two things the user should not forget are switched on: silent mode (the
+// radio shows it) and a muted microphone (the status line and the lamp show it).
 function renderBadges() {
-  $("badge-silent").hidden = !store.info?.silent_mode;
-  if ($("set-silent_mode")) $("set-silent_mode").checked = !!store.info?.silent_mode;
-  $("badge-muted").hidden = !store.info?.mic_muted;
-  if ($("set-mic_muted")) $("set-mic_muted").checked = !!store.info?.mic_muted;
-  $("mic-button").classList.toggle("muted", !!store.info?.mic_muted);
-  // The same two things in the status strip at the top of every screen.
+  const silent = !!store.info?.silent_mode;
   const muted = !!store.info?.mic_muted;
+  if ($("set-silent_mode")) $("set-silent_mode").checked = silent;
+  if ($("set-mic_muted")) $("set-mic_muted").checked = muted;
+  scene.setSilent(silent);
+  const radioHint = silent ? "Silent mode: replies are text only. Press to let the assistant speak."
+    : "The assistant speaks its replies. Press for silent mode.";
+  for (const button of [$("radio-button"), $("nav-radio")]) {
+    button.setAttribute("aria-pressed", String(silent));
+    button.title = radioHint;
+  }
+  $("radio-label").textContent = silent ? "Silent" : "Voice on";
+  $("nav-radio-label").textContent = silent ? "Silent" : "Voice on";
+  $("mic-button").classList.toggle("muted", muted);
   $("strip-mute").classList.toggle("is-off", muted);
   $("s-mute").textContent = muted ? "Mic muted" : "Mic on";
   $("strip-mute").title = muted ? "The laptop microphone is muted. Click to unmute."
     : "The laptop microphone is on. Click to mute.";
-  const silent = !!store.info?.silent_mode;
-  $("strip-silent").classList.toggle("is-off", silent);
-  $("s-silent").textContent = silent ? "Silent" : "Voice on";
-  $("strip-silent").title = silent ? "Silent mode: replies are text only. Click to let the assistant speak."
-    : "The assistant speaks its replies. Click for silent mode.";
 }
 
 $("strip-mute").addEventListener("click", async () => {
   if (!store.me.local) { toast("The microphone of the laptop can only be muted on the laptop itself."); return; }
   await run(() => api("/api/mic/mute", { method: "POST", body: { muted: !store.info?.mic_muted } }));
 });
-$("strip-silent").addEventListener("click", async () => {
+
+// The radio: press it to switch silent mode on or off.
+async function toggleSilent() {
   const silent = !store.info?.silent_mode;
   if (await saveSetting("silent_mode", silent)) toast(silent ? "Silent mode: I will answer in text only." : "I am speaking again.");
-});
+}
+$("radio-button").addEventListener("click", toggleSilent);
+$("nav-radio").addEventListener("click", toggleSilent);
 
-// A command was refused: the sphere flashes red and scatters.
-let blockedTimer = null;
-function showBlocked() {
-  orb.block();
-  uiSound("error");
-  document.body.classList.add("blocked");
-  clearTimeout(blockedTimer);
-  blockedTimer = setTimeout(() => document.body.classList.remove("blocked"), 1400);
+// --- home: the speech bubble ---------------------------------------------------------------------
+//
+// The bubble beside the person holds, from most to least pressing: a question
+// that needs a yes or a no, a notice (something is missing or went wrong), why
+// a request was refused, and the reply while it is being spoken.
+
+const bubble = { text: "", kind: "", timer: null };
+
+// Words for the bubble. "kind" is "blocked" or "problem"; they stay for a few seconds.
+function say(text, kind = "", milliseconds = 0) {
+  clearTimeout(bubble.timer);
+  bubble.text = text || "";
+  bubble.kind = text ? kind : "";
+  if (text && milliseconds) bubble.timer = setTimeout(() => say(""), milliseconds);
+  renderBubble();
 }
 
-$("badge-muted").addEventListener("click", async () => {
-  if (!store.me.local) { toast("Unmute the microphone on the laptop itself."); return; }
-  await run(() => api("/api/mic/mute", { method: "POST", body: { muted: false } }));
-});
+function renderBubble() {
+  const speaking = currentState() === "speaking" && !!store.replyText;
+  const words = bubble.text || (speaking ? store.replyText : "");
+  const line = $("bubble-say");
+  line.textContent = words;
+  line.hidden = !words;
+  line.dataset.kind = bubble.text ? bubble.kind : "say";
+  // The spoken reply is also on the front of the desk: a screen reader reads it there.
+  line.setAttribute("aria-hidden", String(!bubble.text));
+  const pressing = !$("t-confirm").hidden || !$("t-notice").hidden;
+  $("bubble").hidden = !words && !pressing;
+  $("bubble").classList.toggle("is-long", pressing);
+  // Puzzled while something is wrong: a problem in the bubble, or the laptop
+  // has no internet (unless "Offline only" was chosen on purpose).
+  const offline = store.online === false && !String(store.info?.mode || "").startsWith("offline");
+  scene.setPuzzled(bubble.kind === "problem" || (!$("t-notice").hidden && store.noticeIsProblem) || offline);
+}
 
-$("badge-silent").addEventListener("click", async () => {
-  if (await saveSetting("silent_mode", false)) toast("I am speaking again.");
-});
+// Something went wrong: on the home screen the person looks puzzled and says
+// what, in plain words. On another screen it is a short message at the top.
+function problem(text) {
+  if (!text) return;
+  if (activeScreen() === "home") say(text, "problem", 9000);
+  else toast(text, true);
+}
 
-function notice(text) {
+// A request was refused: the person shakes their head, the lamp turns red for
+// two seconds, and the bubble says why.
+function showBlocked(reason = "") {
+  scene.block();
+  uiSound("error");
+  say(reason || "I will not do that.", "blocked", 7000);
+}
+
+// Something the user should know: a missing part, a lost connection, a hint.
+function notice(text, problem = true) {
   $("t-notice").textContent = text;
   $("t-notice").hidden = !text;
+  store.noticeIsProblem = !!text && problem;
+  renderBubble();
 }
 
-// --- home: the orb state ---------------------------------------------------------------------
+// --- home: what the assistant is doing ---------------------------------------------------------
 
 function currentState() {
   if (store.playing) return "speaking";
@@ -459,29 +504,36 @@ function currentState() {
   return store.serverState;
 }
 
-function updateOrb() {
+function updateScene() {
   const state = currentState();
-  orb.setState(state);
+  scene.setState(state);
   const name = store.info?.name || "Assistant";
   const parts = store.info?.parts || {};
   const wakeWorks = usesLaptopMic() && parts.wake && !parts.microphone_silent;
+  const muted = !!(store.info?.mic_muted && store.me.local);
   const idleLine = store.stopped ? "Not running"
-    : store.info?.mic_muted && store.me.local ? "Microphone muted"
-    : wakeWorks ? `Say "Hey ${name}"` : "Tap to talk";
+    : muted ? "Microphone muted"
+    : wakeWorks ? `Say "Hey ${name}"` : "Tap the lamp to talk";
   $("state-line").textContent = conversation.on && conversation.lostAt ? "Connecting again"
     : {
       idle: store.info?.parts?.loading ? "Loading the voice models" : idleLine,
-      listening: "Listening",
-      thinking: "Thinking",
-      speaking: "Speaking",
+      listening: "Listening · lamp is on",
+      thinking: "Thinking · lamp is on",
+      speaking: "Speaking · lamp is on",
     }[state];
+  // The lamp is the push-to-talk button: its label says what a press does now.
+  const lampWord = state === "idle" ? (muted ? "Mic muted" : "Talk") : state === "listening" ? "Listening" : "Stop";
+  $("lamp-label").textContent = lampWord;
+  $("lamp-label-narrow").textContent = lampWord;
+  $("wake-line").textContent = wakeWorks ? `Hey ${name}` : name;
   document.body.dataset.state = state;
   $("stop-button").hidden = state === "idle";
   $("mic-button").classList.toggle("live", state === "listening");
   renderTalkButton(state);
+  renderBubble();
 }
 
-// The big button under the sphere. On a phone it starts and ends the conversation.
+// The big button under the room. On a phone it starts and ends the conversation.
 function renderTalkButton(state) {
   const button = $("talk-button");
   const here = !usesLaptopMic();          // this browser's own microphone is used
@@ -514,7 +566,7 @@ async function talk() {
   if (usesLaptopMic()) {
     const state = currentState();
     if (state === "thinking" || state === "speaking") { await stopEverything(); return; }
-    if (store.info.mic_muted) { toast("The microphone is muted. Click the badge, or press Control+Option+M, to unmute."); return; }
+    if (store.info.mic_muted) { toast("The microphone is muted. Click \"Mic muted\" at the top, or press Control+Option+M, to unmute."); return; }
     await run(() => api("/api/talk", { method: "POST" }));
     return;
   }
@@ -558,7 +610,7 @@ async function startConversation() {
   conversation.watch = setInterval(watchConversation, 1000);
   uiSound("wake");
   notice("");
-  updateOrb();
+  updateScene();
 }
 
 function endConversation(tellLaptop = true) {
@@ -572,8 +624,8 @@ function endConversation(tellLaptop = true) {
     stopSound();
     if (socket?.readyState === 1) socket.send(JSON.stringify({ type: "talk", on: false }));
   }
-  orb.setLevel(0);
-  updateOrb();
+  scene.setLevel(0);
+  updateScene();
 }
 
 async function openMicrophone() {
@@ -644,7 +696,7 @@ function microphoneSound(samples, rate) {
       }
     }
   }
-  if (currentState() === "listening") orb.setLevel(Math.min(1, Math.sqrt(loud / samples.length) * 9));
+  if (currentState() === "listening") scene.setLevel(Math.min(1, Math.sqrt(loud / samples.length) * 9));
 }
 
 // The browser took the microphone away (a phone call, another app, a permission change).
@@ -681,7 +733,7 @@ function connectionLost() {
   if (!conversation.on || conversation.lostAt) return;
   conversation.lostAt = Date.now();
   stopSound();
-  updateOrb();
+  updateScene();
 }
 
 // The live connection is back: carry on with the conversation where it was.
@@ -690,7 +742,7 @@ function connectionBack() {
   conversation.lostAt = 0;
   socket.send(JSON.stringify({ type: "talk", on: true }));
   toast("Connected again. I am listening.");
-  updateOrb();
+  updateScene();
 }
 
 // Keep the screen on during a conversation, so the phone does not lock in the middle.
@@ -784,10 +836,10 @@ function setPlaying(playing) {
       voice.analyser.getFloatTimeDomainData(samples);
       let sum = 0;
       for (const value of samples) sum += value * value;
-      orb.setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 6));
+      scene.setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 6));
     }, 60);
   }
-  updateOrb();
+  updateScene();
 }
 
 function stopSound() {
@@ -806,7 +858,7 @@ async function stopEverything() {
   stopSound();
   $("t-reply").classList.remove("streaming");
   await run(() => api("/api/stop", { method: "POST" }));
-  updateOrb();
+  updateScene();
 }
 
 // Short, soft sounds of the app itself: rising for "I am listening", a light
@@ -838,8 +890,8 @@ function uiSound(kind) {
 // --- home: answer cards ---------------------------------------------------------------------------
 //
 // Something worth looking at (the weather, a timer, a list, the battery, web
-// results, a photo) slides in as a glass card beside the sphere. A card fades
-// away after a few seconds, when its cross is pressed, or when you say "clear".
+// results, a photo) comes as a paper the person holds up. A paper goes away
+// after a few seconds, when its cross is pressed, or when you say "clear".
 // Every text on a card is put in as text, never as HTML.
 
 const CARD_SECONDS = 16;
@@ -930,9 +982,13 @@ function addCard(card) {
   const box = document.createElement("article");
   box.className = "acard";
   box.dataset.kind = card.kind;
-  box.innerHTML = `<header class="acard-head">${parts.icon}<span>${esc(parts.title)}</span>`
+  box.innerHTML = `<header class="acard-head">${parts.icon}<button type="button" class="acard-title">${esc(parts.title)}</button>`
     + '<button type="button" class="acard-close" aria-label="Close this card">×</button></header>' + parts.body;
   box.querySelector(".acard-close").addEventListener("click", () => removeCard(box));
+  // In the pile only the top paper is open: pressing the heading of another one brings it up.
+  box.querySelector(".acard-title").addEventListener("click", () => {
+    if (box !== $("answer-cards").firstElementChild) $("answer-cards").prepend(box);
+  });
   const seconds = parts.seconds ?? CARD_SECONDS;
   if (seconds) {
     // The line at the bottom runs out, and then the card leaves. Pointing at
@@ -948,12 +1004,10 @@ function addCard(card) {
   if (card.kind === "photo") box.release = () => URL.revokeObjectURL(card.image);
   const stack = $("answer-cards");
   stack.prepend(box);
-  stack.scrollTo({ left: 0, top: 0 });
-  $("stage").classList.add("has-cards");
+  cardsChanged();
   // On a phone the cards are under the words: bring the new one into view.
-  const flow = $("flow");
-  if (getComputedStyle(flow).display !== "contents") {
-    setTimeout(() => flow.scrollTo({ top: stack.offsetTop - flow.offsetTop - 6, behavior: isCalm() ? "auto" : "smooth" }), 80);
+  if (!wideLayout.matches) {
+    setTimeout(() => box.scrollIntoView({ block: "nearest", behavior: isCalm() ? "auto" : "smooth" }), 80);
   }
   for (const extra of [...stack.querySelectorAll(".acard:not(.leaving)")].slice(MOST_CARDS)) removeCard(extra);
   return box;
@@ -975,6 +1029,7 @@ function runTimerCard(box, card) {
     }
     const whole = Math.ceil(left);
     text.textContent = `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
+    box.querySelector(".acard-title").textContent = `Timer · ${text.textContent}`;   // readable in the pile too
     ring.style.strokeDashoffset = String(213.63 * (1 - Math.min(1, left / card.seconds)));
   };
   tick();
@@ -989,10 +1044,17 @@ function removeCard(box) {
   const gone = () => {
     box.release?.();
     box.remove();
-    if (!$("answer-cards").childElementCount) $("stage").classList.remove("has-cards");
+    cardsChanged();
   };
   box.addEventListener("animationend", gone, { once: true });
   setTimeout(gone, 600);
+}
+
+// With a card on show, the person holds it up.
+function cardsChanged() {
+  const any = !!document.querySelector("#answer-cards .acard:not(.leaving)");
+  $("screen-home").classList.toggle("has-cards", any);
+  scene.setHolding(any);
 }
 
 function clearCards() {
@@ -1015,7 +1077,8 @@ $("command-form").addEventListener("submit", (event) => {
   sendCommand(text);
 });
 $("mic-button").addEventListener("click", talk);
-$("orb-button").addEventListener("click", talk);
+$("lamp-button").addEventListener("click", talk);
+$("lamp-button-narrow").addEventListener("click", talk);
 $("talk-button").addEventListener("click", talk);
 $("stop-button").addEventListener("click", stopEverything);
 $("confirm-yes").addEventListener("click", () => answerQuestion(true));
@@ -1032,63 +1095,53 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") stopEverything();
 });
 
-// --- edge panels ---------------------------------------------------------------------------------
+// --- the status line ---------------------------------------------------------------------------------
 
 function tickClock() {
-  const now = new Date();
-  $("p-time").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  $("p-date").textContent = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
-}
-
-function setMeter(id, percent, label) {
-  $(id).textContent = label ?? `${percent}%`;
-  $(`${id}-bar`).style.width = `${Math.max(0, Math.min(100, percent))}%`;
+  $("p-time").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 async function refreshSystem() {
   if (store.stopped) return;
   let system;
   try { system = await api("/api/system"); } catch { return; }
-  if (system.battery) setMeter("p-battery", system.battery.percent,
-    `${system.battery.percent}%${system.battery.charging ? " charging" : ""}`);
-  else setMeter("p-battery", 0, "none");
-  // The battery in the status strip (the laptop's, also when seen on a phone).
+  // The laptop's battery (also when seen on a phone).
   $("strip-battery").hidden = !system.battery;
   if (system.battery) {
     $("s-battery").textContent = `${system.battery.percent}%${system.battery.charging ? " +" : ""}`;
-    $("s-battery-fill").setAttribute("width", String(Math.max(1, 13.2 * system.battery.percent / 100)));
     $("strip-battery").classList.toggle("low", system.battery.percent < 20 && !system.battery.charging);
     $("strip-battery").title = `Laptop battery: ${system.battery.percent}%${system.battery.charging ? ", charging" : ""}`;
   }
-  if (system.time) store.clockOffset = system.time - Date.now() / 1000;
-  setMeter("p-cpu", system.cpu);
-  setMeter("p-mem", system.memory);
+  if (system.time) {
+    store.clockOffset = system.time - Date.now() / 1000;
+    scene.setClock(store.clockOffset, system.zone);
+  }
+  $("p-cpu").textContent = `${system.cpu}%`;
+  $("p-mem").textContent = `${system.memory}%`;
+  if (store.online !== system.online) {
+    const before = store.online;
+    store.online = system.online;
+    if (!system.online) say("The laptop has no internet. I can still control the laptop, and answer with the offline model.", "problem", 12000);
+    else if (before === false) say("The internet is back.", "", 4000);
+    else renderBubble();
+  }
   $("p-net").textContent = system.online ? "Online" : "Offline";
   $("p-net-dot").className = `dot ${system.online ? "on" : "bad"}`;
   $("p-mode").textContent = system.mode;
   if (system.last_provider) $("p-provider").textContent = system.last_provider;
 }
 
-function setDot(id, on, label) {
-  $(`${id}-dot`).className = `dot ${on ? "on" : ""}`;
-  $(id).textContent = label;
-}
-
 function renderParts() {
   const parts = store.info?.parts || {};
   const security = store.info?.security || {};
-  const micWorks = parts.microphone && !parts.microphone_silent;
-  setDot("p-mic", micWorks && !store.info?.mic_muted, store.info?.mic_muted ? "Microphone muted"
-    : parts.microphone_silent ? "Microphone blocked"
-    : parts.microphone ? "Microphone on" : "Microphone off");
   if (parts.microphone_silent && store.me.local) {
     notice("The microphone gives only silence. Allow the microphone for your terminal app in System Settings, Privacy and Security, Microphone. Then restart the assistant.");
   }
-  setDot("p-wake", parts.wake && store.settings.wake_enabled !== false,
-    parts.wake ? "Wake phrase ready" : "Wake phrase off");
-  setDot("p-lock", security.voice_enrolled && security.voice_lock,
-    security.voice_enrolled ? "Voice lock on" : "Voice lock not set");
-  updateOrb();
+  // The padlock on the shelf is closed while the voice lock is on.
+  const locked = !!(security.voice_enrolled && security.voice_lock);
+  scene.setLocked(locked);
+  $("padlock-label").textContent = locked ? "Security · locked" : "Security";
+  updateScene();
 
   // Tell the user plainly when something they need is missing.
   const providers = store.info?.providers || [];
@@ -1105,17 +1158,35 @@ function renderParts() {
 
 const activeScreen = () => document.querySelector(".screen.active").id.replace("screen-", "");
 
+const SCREENS = ["home", "activity", "camera", "security", "settings"];
+
 function showScreen(name) {
+  if (!SCREENS.includes(name)) name = "home";
   document.querySelectorAll(".screen").forEach((el) => el.classList.toggle("active", el.id === `screen-${name}`));
-  document.querySelectorAll(".nav-btn").forEach((el) => el.classList.toggle("active", el.dataset.screen === name));
+  document.querySelectorAll(".nav-btn[data-screen]").forEach((el) => el.classList.toggle("active", el.dataset.screen === name));
+  document.body.dataset.screen = name;
+  // The address shows the screen, so the browser's Back button leads back to the study.
+  const hash = name === "home" ? "" : `#${name}`;
+  if (location.hash !== hash) history.pushState(null, "", hash || location.pathname);
   if (name !== "camera") stopCamera();
   if (name === "camera") loadCamera();
   if (name === "activity") loadActivity();
   if (name === "security") loadSecurity();
   if (name === "settings") loadSettings();
 }
-document.querySelectorAll(".nav-btn").forEach((button) => {
-  button.addEventListener("click", () => showScreen(button.dataset.screen));
+
+function routeFromHash() {
+  const name = location.hash.slice(1);
+  showScreen(SCREENS.includes(name) ? name : "home");
+}
+window.addEventListener("popstate", routeFromHash);
+
+// Every link to a screen: the objects in the room, the bar at the bottom, "Back to the study".
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[data-screen]");
+  if (!link) return;
+  event.preventDefault();
+  showScreen(link.dataset.screen);
 });
 
 // --- activity ------------------------------------------------------------------------------------------
@@ -1639,8 +1710,8 @@ async function saveSetting(key, value) {
   if (!result) { loadSettings(); return null; }
   store.settings = result.settings;
   if (store.info && key === "silent_mode") { store.info.silent_mode = result.settings.silent_mode; renderBadges(); }
-  if (key === "accent" || key === "assistant_name") {
-    applyIdentity(result.settings.assistant_name, result.settings.accent);
+  if (key === "assistant_name") {
+    applyIdentity(result.settings.assistant_name);
     if (store.info) store.info.name = result.settings.assistant_name;
   }
   if (["light_theme", "reduce_motion", "ui_sounds"].includes(key)) {
@@ -1677,12 +1748,6 @@ async function loadSettings() {
     markSegments(settings);
     $("mode-hint").textContent = MODE_HINTS[settings.ai_mode];
     $("set-wake_sounds_like").value = settings.wake_sounds_like || "";
-    // How the sphere is doing on this device.
-    const sphere = orb.stats();
-    $("sphere-line").textContent = !sphere.webgl
-      ? "This browser cannot draw the particle sphere, so the flat orb is shown."
-      : `The sphere is drawing ${sphere.points} points at ${sphere.fps} frames a second.`
-        + (sphere.points < sphere.startedWith ? " It uses fewer points than at the start, to stay smooth on this device." : "");
     loadWake();
 
     $("provider-list").innerHTML = info.providers.map((provider) => {
@@ -1748,7 +1813,7 @@ function renderWake(wake) {
 
 $("save-name").addEventListener("click", async () => {
   const result = await saveSetting("assistant_name", $("set-assistant_name").value.trim());
-  if (result) { toast(`Hello, I am ${result.settings.assistant_name} now.`); updateOrb(); loadWake(); }
+  if (result) { toast(`Hello, I am ${result.settings.assistant_name} now.`); updateScene(); loadWake(); }
 });
 $("save-sounds").addEventListener("click", async () => {
   if (await saveSetting("wake_sounds_like", $("set-wake_sounds_like").value.trim())) { toast("Saved."); loadWake(); }
@@ -1915,7 +1980,7 @@ async function loadHealth() {
   if (!data) return;
   $("health-list").innerHTML = data.items.map(healthRow).join("");
   $("hotkey-hint").textContent = data.hotkey.ready
-    ? `Press ${data.hotkey.label} anywhere on the laptop to mute or unmute the microphone. While it is muted, a badge shows on the Home screen and nothing is heard, not even the wake phrase.`
+    ? `Press ${data.hotkey.label} anywhere on the laptop to mute or unmute the microphone. While it is muted, the status line in the study says so and nothing is heard, not even the wake phrase.`
     : `The mute hotkey (${data.hotkey.label}) is not active. You can still mute with the switch above.`;
 }
 
@@ -2029,11 +2094,7 @@ function showStopped() {
   store.stopped = true;
   store.serverState = "idle";
   stopSound();
-  orb.setState("idle");
-  $("state-line").textContent = "Not running";
-  $("stop-button").hidden = true;
-  setDot("p-mic", false, "Not running");
-  setDot("p-wake", false, "Not running");
+  updateScene();
   showScreen("home");
   notice("The assistant is not running. To start it, double-click \"Start Assistant\" in the project folder (or run \"python -m assistant\"). This page connects again by itself.");
 }

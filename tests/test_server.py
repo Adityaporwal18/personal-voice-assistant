@@ -103,7 +103,7 @@ def test_certificate_is_made_once(tmp_path):
 
 def test_the_app_page_loads_without_a_token(core):
     page = browser(core, token="").get("/")
-    assert page.status_code == 200 and 'id="orb"' in page.text
+    assert page.status_code == 200 and 'id="room"' in page.text
     assert browser(core, token="").get("/manifest.webmanifest").status_code == 200
 
 

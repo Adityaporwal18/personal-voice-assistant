@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Study home screen</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&family=IBM+Plex+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0}
+a{color:#1B1B1B;text-decoration:none}a:hover{color:#8A2E12}
+@keyframes snd{0%,100%{opacity:.15}50%{opacity:1}}
+@keyframes steam{0%{opacity:0;transform:translateY(6px)}50%{opacity:.7}100%{opacity:0;transform:translateY(-8px)}}
+@keyframes tick{to{transform:rotate(360deg)}}
+@keyframes nod{0%,100%{transform:rotate(-2deg)}50%{transform:rotate(2deg)}}
+@keyframes fly{0%{transform:translate(0,6px)}100%{transform:translate(70px,-8px)}}
+@keyframes glow{0%,100%{opacity:.24}50%{opacity:.34}}
+.snd{animation:snd 1.2s infinite}.snd.b{animation-delay:.2s}.snd.c{animation-delay:.4s}
+.steam{animation:steam 3s infinite}.steam.b{animation-delay:1.2s}
+.sec{transform-origin:1000px 170px;animation:tick 60s linear infinite}
+.cone{animation:glow 3s ease-in-out infinite}
+.fly{animation:fly 7s ease-in-out infinite alternate}
+.nod{transform-origin:660px 450px;animation:nod 2.4s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.snd,.steam,.sec,.cone,.nod,.fly{animation:none}}
+</style>
+</helmet>
+<div style="position: relative; width: 1280px; height: 800px; overflow: hidden; background: {{wall}}; color: #FBF7EC; font-family: Inter, sans-serif">
+  <svg aria-hidden="true" viewBox="0 0 1280 800" width="1280" height="800" style="position: absolute; left: 0; top: 0">
+    <rect x="56" y="380" width="288" height="14" fill="#D9D4C7"/>
+    <rect x="70" y="90" width="260" height="290" fill="#F2EFE6"/>
+    <rect x="84" y="104" width="232" height="150" fill="{{skyTop}}"/>
+    <g fill="#FBF7EC" opacity="{{starOpacity}}"><circle cx="112" cy="130" r="2.5"/><circle cx="150" cy="170" r="2"/><circle cx="176" cy="122" r="2"/><circle cx="228" cy="196" r="2.5"/><circle cx="292" cy="128" r="2"/><circle cx="130" cy="210" r="2"/></g>
+    <rect x="84" y="254" width="232" height="112" fill="{{skyLow}}"/>
+    <g class="fly" opacity="{{birdOpacity}}" fill="none" stroke="#16302A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M104 150 l9 -7 l9 7"/><path d="M134 132 l8 -6 l8 6"/><path d="M150 168 l10 -7 l10 7"/><path d="M118 190 l7 -5 l7 5"/></g>
+    <circle cx="{{sunX}}" cy="{{sunY}}" r="{{sunR}}" fill="{{sunFill}}"/>
+    <path d="M84 366 V318 Q140 280 200 312 T316 296 V366Z" fill="{{hills}}"/>
+    <rect x="196" y="104" width="8" height="262" fill="#F2EFE6"/>
+    <rect x="84" y="228" width="232" height="8" fill="#F2EFE6"/>
+    <rect x="420" y="56" width="440" height="280" rx="6" fill="#7A4E28"/>
+    <rect x="432" y="68" width="416" height="256" fill="#C79A63"/>
+    <circle cx="1000" cy="170" r="66" fill="#0F2238"/>
+    <circle cx="1000" cy="170" r="56" fill="#FBF7EC"/>
+    <g fill="#0F2238"><rect x="997" y="118" width="6" height="12"/><rect x="997" y="210" width="6" height="12"/><rect x="948" y="167" width="12" height="6"/><rect x="1040" y="167" width="12" height="6"/></g>
+    <g stroke="#0F2238" stroke-linecap="round"><path d="{{hourD}}" stroke-width="7"/><path d="{{minD}}" stroke-width="5"/></g>
+    <path class="sec" d="M1000 170 V124" stroke="#E4572E" stroke-width="2.5" stroke-linecap="round"/>
+    <circle cx="1000" cy="170" r="5" fill="#E4572E"/>
+    <rect x="900" y="340" width="320" height="14" fill="#8E5A2D"/>
+    <rect x="946" y="278" width="28" height="14" rx="3" fill="#2B2B2B"/>
+    <rect x="930" y="288" width="92" height="52" rx="8" fill="#2B2B2B"/>
+    <circle cx="976" cy="314" r="18" fill="#4A6FA5" stroke="#FBF7EC" stroke-width="3"/>
+    <circle cx="1008" cy="300" r="4" fill="#FFD27A"/>
+    <path d="M1074 298 v-14 a14 14 0 0 1 28 0 v14" fill="none" stroke="#D9A441" stroke-width="8"/>
+    <rect x="1062" y="296" width="52" height="44" rx="8" fill="#D9A441"/>
+    <circle cx="1088" cy="316" r="5" fill="#1F3A5F"/>
+    <g fill="#3E8E5A"><ellipse cx="1178" cy="278" rx="10" ry="30"/><ellipse cx="1160" cy="288" rx="9" ry="24" transform="rotate(-30 1160 288)"/><ellipse cx="1196" cy="288" rx="9" ry="24" transform="rotate(30 1196 288)"/></g>
+    <path d="M1152 306 h52 l-6 34 h-40Z" fill="#D98E5F"/>
+    <polygon class="cone" points="422,394 468,410 830,580 470,580" fill="#FFE9A8" opacity="0.28"/>
+    <rect x="372" y="568" width="76" height="12" rx="6" fill="#0F2238"/>
+    <path d="M410 568 L372 440 L436 384" fill="none" stroke="#0F2238" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M428 356 L482 380 L470 412 L410 388Z" fill="#E4572E"/>
+    <circle cx="444" cy="402" r="8" fill="#FFE9A8"/>
+    <rect x="96" y="562" width="170" height="18" fill="#FBF7EC"/>
+    <rect x="104" y="548" width="170" height="16" fill="#E2DAC6"/>
+    <rect x="92" y="534" width="170" height="16" fill="#FBF7EC" transform="rotate(-2 177 542)"/>
+    <rect x="584" y="400" width="152" height="180" rx="18" fill="#24565A"/>
+    <path d="M610 480 Q596 372 660 364 Q724 372 710 480Z" fill="{{outfitColor}}" stroke="#1B1B1B" stroke-opacity="0.25" stroke-width="3" opacity="{{hoodieOpacity}}"/>
+    <path d="M598 580 V500 Q598 468 632 466 H688 Q722 468 722 500 V580Z" fill="{{outfitColor}}"/>
+    <rect x="648" y="438" width="24" height="34" fill="{{skin}}"/>
+    <path d="M642 468 Q660 484 678 468" fill="none" stroke="#1B1B1B" stroke-opacity="0.3" stroke-width="4" stroke-linecap="round" opacity="{{sweaterOpacity}}"/>
+    <g opacity="{{shirtOpacity}}"><polygon points="646,464 660,486 638,490" fill="#FBF7EC"/><polygon points="674,464 660,486 682,490" fill="#FBF7EC"/><circle cx="660" cy="498" r="3" fill="#FBF7EC"/></g>
+    <g opacity="{{hoodieOpacity}}" fill="none" stroke="#FBF7EC" stroke-width="3" stroke-linecap="round"><path d="M650 474 v28"/><path d="M670 474 v28"/></g>
+    <g class="nod">
+      <g opacity="{{longOpacity}}" fill="#1B1B1B"><path d="M622 396 Q608 470 626 492 L642 484 L638 396Z"/><path d="M698 396 Q712 470 694 492 L678 484 L682 396Z"/></g>
+      <circle cx="660" cy="352" r="17" fill="#1B1B1B" opacity="{{bunOpacity}}"/>
+      <rect x="{{headX}}" y="{{headY}}" width="{{headW}}" height="{{headH}}" rx="{{headR}}" fill="{{skin}}"/>
+      <path d="M622 410 Q618 364 660 364 Q702 364 698 410 Q690 384 660 386 Q630 384 622 410Z" fill="#1B1B1B" opacity="{{hairOpacity}}"/>
+      <circle cx="647" cy="414" r="5.5" fill="#FBF7EC"/><circle cx="673" cy="414" r="5.5" fill="#FBF7EC"/>
+      <circle cx="648" cy="415" r="2.8" fill="#1B1B1B"/><circle cx="674" cy="415" r="2.8" fill="#1B1B1B"/>
+      <g opacity="{{glassesOpacity}}" fill="none" stroke="#1B1B1B" stroke-width="3"><circle cx="647" cy="414" r="10"/><circle cx="673" cy="414" r="10"/><path d="M657 414 h6"/></g>
+      <path d="M649 428 q11 10 22 0Z" fill="#FBF7EC" stroke="#1B1B1B" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M620 414 a40 40 0 0 1 80 0" fill="none" stroke="#0F2238" stroke-width="5"/>
+      <rect x="612" y="406" width="12" height="24" rx="5" fill="#0F2238"/><rect x="696" y="406" width="12" height="24" rx="5" fill="#0F2238"/>
+      <path d="M618 430 q4 18 24 16" fill="none" stroke="#0F2238" stroke-width="3" stroke-linecap="round"/><circle cx="643" cy="446" r="4" fill="#0F2238"/>
+    </g>
+    <g fill="none" stroke="{{outfitColor}}" stroke-width="22" stroke-linecap="round"><path d="M614 496 Q590 540 624 566"/><path d="M706 496 Q730 540 696 566"/></g>
+    <g fill="none" stroke="{{skin}}" stroke-width="18" stroke-linecap="round" opacity="{{teeOpacity}}"><path d="M602 534 Q604 556 624 566"/><path d="M718 534 Q716 556 696 566"/></g>
+    <circle cx="626" cy="568" r="9" fill="{{skin}}"/><circle cx="694" cy="568" r="9" fill="{{skin}}"/>
+    <rect x="604" y="510" width="112" height="70" rx="6" fill="#D9D4C7"/>
+    <circle cx="660" cy="544" r="7" fill="#9AA3AF"/>
+    <path d="M1174 496 L1210 430" stroke="#0F2238" stroke-width="4" stroke-linecap="round"/>
+    <rect x="1040" y="496" width="150" height="84" rx="12" fill="#D9A441"/>
+    <circle cx="1085" cy="538" r="26" fill="#0F2238"/><circle cx="1085" cy="538" r="9" fill="#D9A441"/>
+    <rect x="1126" y="516" width="48" height="8" rx="4" fill="#0F2238"/><circle cx="1150" cy="552" r="10" fill="#0F2238"/>
+    <g fill="none" stroke="#FFE9A8" stroke-width="4" stroke-linecap="round">
+      <path class="snd" d="M1222 420 a14 14 0 0 1 0 22"/><path class="snd b" d="M1234 410 a26 26 0 0 1 0 42"/><path class="snd c" d="M1246 400 a38 38 0 0 1 0 62"/>
+    </g>
+    <g fill="none" stroke="#FBF7EC" stroke-width="3" stroke-linecap="round"><path class="steam" d="M304 524 q-6 -10 0 -20"/><path class="steam b" d="M320 524 q6 -10 0 -20"/></g>
+    <rect x="290" y="536" width="44" height="44" rx="6" fill="#FBF7EC"/>
+    <path d="M334 548 q18 8 0 22" fill="none" stroke="#FBF7EC" stroke-width="6"/>
+    <rect x="0" y="580" width="1280" height="34" fill="#B9773F"/>
+    <rect x="0" y="614" width="1280" height="186" fill="#6E4421"/>
+    <rect x="1010" y="640" width="210" height="110" rx="6" fill="none" stroke="#B9773F" stroke-width="3"/>
+    <circle cx="1115" cy="672" r="8" fill="#B9773F"/>
+  </svg>
+  <div style="position: absolute; left: 70px; top: 32px; display: flex; gap: 14px; align-items: center; font-size: 14px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600">
+    <div style="width: 12px; height: 12px; border-radius: 6px; background: #FFE9A8"></div>
+    <span>Speaking · lamp is on</span>
+  </div>
+  <div style="position: absolute; right: 60px; top: 32px; font-size: 14px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600">Hey Assistant · {{timeLabel}}</div>
+  <div style="position: absolute; left: 452px; top: 86px; width: 170px; box-sizing: border-box; padding: 16px 14px 12px; background: #FFE27A; color: #1B1B1B; transform: rotate(-4deg)">
+    <div style="position: absolute; left: 78px; top: -7px; width: 14px; height: 14px; border-radius: 7px; background: #E4572E"></div>
+    <div style="font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 600">Reminder · new</div>
+    <div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 28px; line-height: 1.1">6:00 PM</div>
+    <div style="font-size: 16px">Call mom</div>
+  </div>
+  <div style="position: absolute; left: 658px; top: 82px; width: 170px; box-sizing: border-box; padding: 16px 14px 12px; background: #FBF7EC; color: #1B1B1B; transform: rotate(2deg)">
+    <div style="position: absolute; left: 78px; top: -7px; width: 14px; height: 14px; border-radius: 7px; background: #2F6F73"></div>
+    <div style="font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 600">Routine</div>
+    <div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 22px; line-height: 1.15">Study mode</div>
+    <div style="font-size: 15px">Ready to start</div>
+  </div>
+  <div style="position: absolute; left: 468px; top: 212px; width: 176px; box-sizing: border-box; padding: 16px 14px 12px; background: #CFE3F7; color: #1B1B1B; transform: rotate(3deg)">
+    <div style="position: absolute; left: 80px; top: -7px; width: 14px; height: 14px; border-radius: 7px; background: #0F2238"></div>
+    <div style="font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 600">Done today</div>
+    <div style="font-size: 15px; line-height: 1.4">Opened Chrome<br>Told battery level</div>
+  </div>
+  <div style="position: absolute; left: 664px; top: 204px; width: 170px; box-sizing: border-box; padding: 16px 14px 12px; background: #F7C9C0; color: #1B1B1B; transform: rotate(-2deg)">
+    <div style="position: absolute; left: 78px; top: -7px; width: 14px; height: 14px; border-radius: 7px; background: #8A2E12"></div>
+    <div style="font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 600; color: #8A2E12">Refused</div>
+    <div style="font-size: 15px; line-height: 1.4">Open Paytm<br>Payment app</div>
+  </div>
+  <div style="position: absolute; left: 752px; top: 384px; width: 250px; box-sizing: border-box; padding: 14px 18px; background: #FBF7EC; color: #1B1B1B; border-radius: 16px 16px 16px 4px; font-size: 17px; line-height: 1.35; font-weight: 600">
+    <div style="position: absolute; left: -9px; bottom: 10px; width: 18px; height: 18px; background: #FBF7EC; transform: rotate(45deg)"></div>
+    <div style="position: relative">Done. I pinned it to your board.</div>
+  </div>
+  <a href="#activity" style="position: absolute; left: 112px; top: 476px; min-height: 44px; box-sizing: border-box; padding: 12px 16px; background: #FBF7EC; font-size: 15px; font-weight: 600; border-radius: 4px">Activity</a>
+  <a href="#camera" style="position: absolute; left: 934px; top: 222px; min-height: 44px; box-sizing: border-box; padding: 12px 16px; background: #FBF7EC; font-size: 15px; font-weight: 600; border-radius: 4px">Camera</a>
+  <a href="#security" style="position: absolute; left: 1040px; top: 238px; min-height: 44px; box-sizing: border-box; padding: 12px 16px; background: #FBF7EC; font-size: 15px; font-weight: 600; border-radius: 4px">Security</a>
+  <a href="#settings" style="position: absolute; left: 1072px; top: 692px; min-height: 44px; box-sizing: border-box; padding: 12px 16px; background: #FBF7EC; font-size: 15px; font-weight: 600; border-radius: 4px">Settings</a>
+  <div style="position: absolute; left: 70px; top: 634px; width: 900px; display: flex; flex-direction: column; gap: 8px">
+    <div style="font-size: 18px; color: #F3D9B8">You said: "Remind me at six to call mom."</div>
+    <h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 44px; line-height: 1.08">Done. Reminder set for 6:00 PM.</h1>
+    <div style="font-size: 14px; color: #F3D9B8; margin-top: 6px">Looks up: listening · Types on the laptop: thinking · Talks: speaking · Shakes head, lamp turns red: blocked</div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"time":{"editor":"enum","options":["Auto","Morning","Day","Sunset","Night"],"default":"Auto","section":"Scene"},"outfit":{"editor":"enum","options":["Sweater","T-shirt","Shirt","Hoodie"],"default":"Sweater","section":"Character"},"outfitColor":{"editor":"color","default":"#F4A259","options":["#F4A259","#E4572E","#3E8E5A","#F2EFE6"],"section":"Character"},"skin":{"editor":"color","default":"#C68642","options":["#F1C9A5","#C68642","#8D5524","#5C3A21"],"section":"Character"},"hair":{"editor":"enum","options":["Short","Long","Bun","None"],"default":"Short","section":"Character"},"face":{"editor":"enum","options":["Round","Oval","Square"],"default":"Round","section":"Character"},"glasses":{"editor":"boolean","default":false,"section":"Character"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+componentDidMount() {
+var self = this;
+this.timer = setInterval(function () { self.forceUpdate(); }, 30000);
+}
+componentWillUnmount() {
+clearInterval(this.timer);
+}
+renderVals() {
+var now = new Date();
+var h = now.getHours();
+var m = now.getMinutes();
+var pick = this.props.time ?? 'Auto';
+var phase = pick !== 'Auto' ? pick : (h >= 5 && h < 10 ? 'Morning' : h >= 10 && h < 16 ? 'Day' : h >= 16 && h < 19 ? 'Sunset' : 'Night');
+var looks = {
+Morning: { wall: '#2F5F86', skyTop: '#BFDDF2', skyLow: '#FFE3B0', sunX: 132, sunY: 262, sunR: 30, sunFill: '#FFE07A', hills: '#3E7B5E', starOpacity: 0, birdOpacity: 1 },
+Day: { wall: '#2B5A80', skyTop: '#8CC4EE', skyLow: '#CDE8FA', sunX: 262, sunY: 150, sunR: 28, sunFill: '#FFE07A', hills: '#3E8E5A', starOpacity: 0, birdOpacity: 0 },
+Sunset: { wall: '#1F3A5F', skyTop: '#7A9CC6', skyLow: '#F4A259', sunX: 250, sunY: 266, sunR: 34, sunFill: '#FFD27A', hills: '#2F5D50', starOpacity: 0, birdOpacity: 0 },
+Night: { wall: '#142640', skyTop: '#0B1730', skyLow: '#1B2B4F', sunX: 256, sunY: 156, sunR: 24, sunFill: '#F2EFE6', hills: '#12261F', starOpacity: 1, birdOpacity: 0 }
+};
+var v = looks[phase];
+var ha = ((h % 12) * 30 + m / 2) * Math.PI / 180;
+var ma = (m * 6) * Math.PI / 180;
+v.hourD = 'M1000 170 L' + (1000 + 30 * Math.sin(ha)).toFixed(1) + ' ' + (170 - 30 * Math.cos(ha)).toFixed(1);
+v.minD = 'M1000 170 L' + (1000 + 44 * Math.sin(ma)).toFixed(1) + ' ' + (170 - 44 * Math.cos(ma)).toFixed(1);
+v.timeLabel = phase;
+var outfit = this.props.outfit ?? 'Sweater';
+var hair = this.props.hair ?? 'Short';
+var face = this.props.face ?? 'Round';
+var heads = { Round: [76, 76, 38], Oval: [68, 84, 34], Square: [76, 78, 18] };
+var hd = heads[face] || heads.Round;
+v.outfitColor = this.props.outfitColor ?? '#F4A259';
+v.skin = this.props.skin ?? '#C68642';
+v.sweaterOpacity = outfit === 'Sweater' ? 1 : 0;
+v.shirtOpacity = outfit === 'Shirt' ? 1 : 0;
+v.hoodieOpacity = outfit === 'Hoodie' ? 1 : 0;
+v.teeOpacity = outfit === 'T-shirt' ? 1 : 0;
+v.hairOpacity = hair === 'None' ? 0 : 1;
+v.longOpacity = hair === 'Long' ? 1 : 0;
+v.bunOpacity = hair === 'Bun' ? 1 : 0;
+v.glassesOpacity = this.props.glasses ? 1 : 0;
+v.headW = hd[0]; v.headH = hd[1]; v.headR = hd[2];
+v.headX = 660 - hd[0] / 2; v.headY = 410 - hd[1] / 2;
+return v;
+}
+}
+</script>
+</body>
+</html>

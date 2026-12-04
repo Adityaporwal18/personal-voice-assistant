@@ -1,4 +1,4 @@
-"""The new look: answer cards, themes, "clear", and the rules the page must keep."""
+"""The look (the study): answer cards, "clear", and the rules the page must keep."""
 
 import re
 import time
@@ -97,16 +97,14 @@ def test_saying_clear_takes_the_cards_away_without_asking_the_ai(data_dir):
 
 # --- the look ---------------------------------------------------------------------------------
 
-def test_three_accent_colours_a_light_theme_and_less_movement(data_dir):
+def test_a_light_room_less_movement_and_no_colour_themes(data_dir):
     core, _ = make_core(data_dir)
-    for accent in ("cyan", "amber", "violet"):
-        core.settings.set("accent", accent)
-    with pytest.raises(SettingsError):
-        core.settings.set("accent", "pink")
     assert core.settings.get("light_theme") is False and core.settings.get("reduce_motion") is False
     core.settings.set("light_theme", True)
     core.settings.set("reduce_motion", True)
     core.settings.set("ui_sounds", False)
+    with pytest.raises(SettingsError):                 # the Cyan, Amber and Violet themes are gone
+        core.settings.set("accent", "cyan")
 
 
 def test_every_card_is_for_an_action_that_exists():
@@ -122,29 +120,50 @@ def test_every_card_is_for_an_action_that_exists():
 
 # --- the page ----------------------------------------------------------------------------------
 
-def test_the_page_has_the_new_pieces():
+def test_the_page_is_the_study():
     page = (WEB / "index.html").read_text()
-    for piece in ('id="sphere"', 'id="strip"', 'id="answer-cards"', 'id="camera-scan"',
-                  'id="set-reduce_motion"', 'id="set-light_theme"', 'data-value="violet"',
-                  'href="design.css"'):
+    for piece in ('id="room"', 'id="scene-wide"', 'id="scene-narrow"', 'id="pinboard"', 'id="strip"',
+                  'id="answer-cards"', 'id="bubble"', 'id="lamp-button"', 'id="radio-button"',
+                  'id="set-reduce_motion"', 'id="set-light_theme"', 'href="scene.css"'):
         assert piece in page, piece
     for screen in ("home", "activity", "camera", "security", "settings"):
         assert f'id="screen-{screen}"' in page                   # all five screens are still there
+    for gone in ('id="sphere"', "<canvas", "data-accent", "design.css"):
+        assert gone not in page, gone
 
 
-def test_the_look_has_three_colours_a_light_theme_and_a_calm_mode():
-    css = (WEB / "design.css").read_text()
-    for rule in ('html[data-accent="amber"]', 'html[data-accent="violet"]', 'html[data-theme="light"]',
-                 "html.calm", "prefers-reduced-motion", "backdrop-filter"):
-        assert rule in css, rule
+def test_the_room_has_every_thing_the_design_asks_for():
+    scene = (WEB / "scene.js").read_text()
+    assert 'viewBox="0 0 1280 800"' in scene
+    for thing in ("sc-window", "sc-pinboard", "sc-clock", "sc-shelf", "sc-camera", "sc-padlock",
+                  "sc-plant", "sc-lamp", "sc-papers", "sc-radio", "sc-mug", "sc-steam", "sc-desk",
+                  "sc-drawer", "sc-person"):
+        assert thing in scene, thing
+    person = (WEB / "character.js").read_text()
+    assert "ch-chair" in person and "ch-laptop" in person and "ch-headset" in person
 
 
-def test_the_sphere_draws_with_webgl_and_can_use_fewer_points():
-    sphere = (WEB / "sphere.js").read_text()
-    assert 'getContext("webgl"' in sphere and "gl.drawArrays(gl.POINTS, 0, this.count)" in sphere
-    assert "watchSpeed" in sphere and "setCalm" in sphere and "block()" in sphere
-    app = (WEB / "app.js").read_text()
-    assert "Sphere.make" in app and "new Orb(" in app            # the flat orb is the fallback
+def test_the_sphere_the_glass_look_and_the_themes_are_gone():
+    for name in ("sphere.js", "orb.js", "design.css"):
+        assert not (WEB / name).exists(), name
+    styles = (WEB / "app.css").read_text() + (WEB / "scene.css").read_text()
+    for gone in ("backdrop-filter", "data-accent", "--accent", "text-shadow", "box-shadow: var(--glow)"):
+        assert gone not in styles, gone
+    for rule in ('html[data-theme="light"]', "html.calm", "prefers-reduced-motion"):
+        assert rule in styles, rule
+    scripts = "".join((WEB / name).read_text() for name in ("app.js", "scene.js", "character.js"))
+    assert "webgl" not in scripts.lower() and "getContext(" not in scripts.replace('getContext("2d")', "")
+
+
+def test_the_fonts_come_with_the_app_and_not_from_the_internet():
+    """The app also runs with no internet, and tells no font service that it was opened."""
+    styles = (WEB / "app.css").read_text()
+    assert '"Space Grotesk"' in styles and '"Inter"' in styles
+    for name in ("inter-latin-wght-normal.woff2", "space-grotesk-latin-wght-normal.woff2"):
+        assert (WEB / "fonts" / name).stat().st_size > 10_000 and f"fonts/{name}" in styles
+    assert (WEB / "fonts" / "OFL-Inter.txt").exists() and (WEB / "fonts" / "OFL-SpaceGrotesk.txt").exists()
+    everything = "".join(path.read_text() for path in WEB.iterdir() if path.suffix in (".html", ".css", ".js"))
+    assert "googleapis" not in everything and "gstatic" not in everything
 
 
 def test_card_texts_are_never_put_in_as_html():
@@ -160,6 +179,6 @@ def test_card_texts_are_never_put_in_as_html():
 
 def test_no_film_or_brand_names_in_the_design():
     text = " ".join((WEB / name).read_text().lower() for name in
-                    ("index.html", "design.css", "sphere.js", "app.js"))
+                    ("index.html", "app.css", "scene.css", "scene.js", "character.js", "app.js"))
     for name in ("jarvis", "iron man", "stark", "hal 9000", "tron", "cortana", "siri", "alexa"):
         assert not re.search(rf"\b{name}\b", text), name

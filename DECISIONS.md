@@ -258,3 +258,22 @@ What was found, and what was done:
 - "Too many requests" with a wait of up to 2.5 seconds is waited out once and asked again. With a longer wait, the service rests only as long as it asked (it was always five minutes). Seen in a live check: Groq's free limit is 8,000 tokens a minute and one "pick an action" request is about 4,300 tokens, so Groq answered "try again in 1 second" after its first command and was then rested for five minutes.
 - An online service that fails again right after its rest is asked less often: it rests 20 seconds, then 60, then 180, and one good answer resets this. Seen in a live check: Gemini answered "high demand" on both of its models for a long while, and asking again every 20 seconds cost about 4 seconds each time. The offline model is left out of this, because it is the last one in line.
 - Not changed: Claude's own waiting time (40 seconds), because Claude did not hang in any check. And the size of the "pick an action" request, which is what limits Groq to about two commands a minute.
+
+## The Study (the look from `docs/design/Study.dc.html`)
+
+The sphere, the glass panels and the Cyan, Amber and Violet themes are gone. The home screen is one drawn room, and the person at the desk is the assistant.
+
+### 1. The scene
+
+- The room is drawn by script as flat SVG (`assistant/web/scene.js`, the person in `character.js`), with the shapes, colours and sizes of the mockup. It is drawn by script and not kept as a picture file, because the person is redrawn from the settings and the sky from the clock.
+- The brief says "keep every setting" and also "remove the Cyan, Amber and Violet themes". The accent colour setting was only those three themes, so it is removed. Every other setting is kept. An accent saved earlier is ignored.
+- The fonts (Space Grotesk, Inter) are files in the project (`assistant/web/fonts/`, with their licences), not loaded from Google as in the mockup. The app also has to open with no internet, and opening it should not tell a font service anything.
+- The room is laid out in units of its own width (1280 by 800, as in the mockup), so words and buttons stay on their objects at every window size. A window that is wider or taller than the drawing shows more wall and more desk. Below 960 pixels wide or 560 high the phone layout is used.
+- The front of the desk shows "You said" and the reply. The mockup sets the reply at 44 pixels, which fits one short line: a longer reply gets smaller type in two steps, and a very long one scrolls.
+- The spoken reply is also in the speech bubble while it is spoken. Questions that need a yes or a no, notices and the reason for a refusal are in the bubble too, so everything the assistant "says" comes from the person.
+- What the sphere screen showed is still shown: CPU, memory, the laptop's battery, online, which AI answered and the mode are in the status line at the top. The microphone, wake word and voice lock dots became the status line's words, the lamp's label and the padlock. The "silent" and "muted" badges became the radio and the "Mic on / Mic muted" button.
+- The start-up animation (points forming the sphere) is dropped with the sphere.
+- Answer cards are papers: the newest is open, older ones show their heading only, and pressing a heading brings that paper up.
+- The Camera and Security labels stand a little off their places in the mockup, so they do not cover the clock or the padlock.
+- The address of the page now names the screen (`#activity`), so the browser's Back button returns to the study.
+- The app icon is redrawn as the desk lamp.

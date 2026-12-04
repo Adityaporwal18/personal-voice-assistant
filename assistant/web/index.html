@@ -1,119 +1,110 @@
 <!doctype html>
-<html lang="en" data-accent="cyan" data-theme="dark">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#070b10" id="theme-color">
+  <meta name="theme-color" content="#2B5A80" id="theme-color">
   <title>Assistant</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/space-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="app.css">
-  <link rel="stylesheet" href="design.css">
+  <link rel="stylesheet" href="scene.css">
 </head>
-<body>
-  <!-- The background: a dark field with slowly moving light -->
-  <div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
-
-  <!-- The status strip: time, battery, internet, which AI is answering, mute state -->
-  <header class="strip" id="strip" aria-label="Status">
-    <span class="strip-item strip-time" title="Time"><b id="p-time">--:--</b><small id="p-date"></small></span>
-    <span class="strip-item" id="strip-battery" title="Laptop battery">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="7.5" width="17" height="9" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="20.4" y="10.4" width="1.8" height="3.2" rx="0.6"/><rect id="s-battery-fill" x="4.4" y="9.4" width="13.2" height="5.2" rx="1"/></svg>
-      <b id="s-battery">--</b>
-    </span>
-    <span class="strip-item" title="Internet"><span class="dot" id="p-net-dot"></span><span id="p-net">Checking</span></span>
-    <span class="strip-item strip-ai" title="Which AI answered last, and the AI mode">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 13.9 9l6.6 1.9-6.600 1.900L12 19.400l-1.900-6.600L3.500 10.900 10.100 9 12 2.500Zm7 13 .8 2.700 2.700.8-2.700.8-.8 2.700-.8-2.700-2.700-.8 2.700-.8.8-2.700Z"/></svg>
-      <span id="p-provider">nobody yet</span><small id="p-mode">auto</small>
-    </span>
-    <button type="button" class="strip-item strip-btn" id="strip-mute" title="Microphone">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.900V21h2v-2.100A7 7 0 0 0 19 12h-2Z"/><path class="slash" d="M3.300 4.700 4.700 3.300l16 16-1.400 1.400-16-16Z"/></svg>
-      <span id="s-mute">Mic on</span>
-    </button>
-    <button type="button" class="strip-item strip-btn" id="strip-silent" title="The assistant's voice">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm11.500 3a4 4 0 0 0-2-3.500v7a4 4 0 0 0 2-3.500Z"/><path class="slash" d="M3.300 4.700 4.700 3.300l16 16-1.400 1.400-16-16Z"/></svg>
-      <span id="s-silent">Voice on</span>
-    </button>
-  </header>
-
-  <!-- Small system panels at the left edge (hidden on a phone) -->
-  <aside class="panel panel-tl" aria-label="Laptop">
-    <div class="meter"><span>Battery</span><b id="p-battery">--</b><i><em id="p-battery-bar"></em></i></div>
-    <div class="meter"><span>CPU</span><b id="p-cpu">--</b><i><em id="p-cpu-bar"></em></i></div>
-    <div class="meter"><span>Memory</span><b id="p-mem">--</b><i><em id="p-mem-bar"></em></i></div>
-  </aside>
-  <aside class="panel panel-bl" aria-label="Voice parts">
-    <div class="status-line"><span class="dot" id="p-mic-dot"></span><span id="p-mic">Microphone</span></div>
-    <div class="status-line"><span class="dot" id="p-wake-dot"></span><span id="p-wake">Wake phrase</span></div>
-    <div class="status-line"><span class="dot" id="p-lock-dot"></span><span id="p-lock">Voice lock</span></div>
-  </aside>
-
+<body data-screen="home">
   <main id="app">
-    <!-- HOME -->
-    <section class="screen active" id="screen-home">
-      <!-- The stage: the sphere, the words and the answer cards. On a phone it
-           scrolls, and the talk button and the command bar stay below it. -->
-      <div class="stage" id="stage">
-      <div class="orb-wrap">
-        <canvas id="sphere" aria-hidden="true"></canvas>
-        <canvas id="orb" width="720" height="720" aria-hidden="true" hidden></canvas>
-        <button class="orb-button" id="orb-button" aria-label="Talk to the assistant"></button>
-        <div class="intro" id="intro" aria-hidden="true"><span id="intro-name"></span></div>
-      </div>
-      <div class="state-line" id="state-line" aria-live="polite">Starting</div>
-      <div class="badges" id="badges">
-        <button class="badge" id="badge-silent" hidden title="Silent mode is on: replies are text only. Click to let the assistant speak again.">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.6 3 2.7-2.700-1.300-1.300-2.700 2.700-2.700-2.700-1.300 1.300 2.700 2.700-2.700 2.700 1.300 1.300 2.700-2.700 2.700 2.700 1.300-1.300L16.600 12Z"/></svg>
-          <span>Silent mode</span>
-        </button>
-        <button class="badge" id="badge-muted" hidden title="The microphone is muted: nothing is heard, not even the wake phrase. Click to unmute, or press Control+Option+M.">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.100A7 7 0 0 0 19 12h-2ZM3.300 4.700 4.700 3.300l16 16-1.400 1.400-16-16Z"/></svg>
-          <span>Microphone muted</span>
-        </button>
-      </div>
-      <!-- The words and the answer cards. On a phone this part scrolls and the sphere stays. -->
-      <div class="flow" id="flow">
-      <div class="transcript" id="transcript" aria-live="polite">
-        <p class="heard" id="t-heard"></p>
-        <p class="understood" id="t-understood" hidden></p>
-        <p class="reply" id="t-reply"></p>
-        <div class="chips" id="t-actions"></div>
-        <div class="confirm" id="t-confirm" hidden>
-          <span id="t-confirm-text"></span>
-          <div class="row">
-            <button class="btn primary" id="confirm-yes">Yes</button>
-            <button class="btn" id="confirm-no">No</button>
+    <!-- HOME: the study. One room, drawn by scene.js. Everything you can read
+         or press in it is real text and real buttons laid over the drawing. -->
+    <section class="screen active" id="screen-home" data-state="idle">
+      <div class="room" id="room">
+        <div class="scene-wide" id="scene-wide"></div>
+
+        <!-- The status line along the top of the wall -->
+        <header class="strip" id="strip" aria-label="Status">
+          <span class="strip-state"><i class="state-dot" aria-hidden="true"></i><span class="state-line" id="state-line" aria-live="polite">Starting</span></span>
+          <span class="strip-items">
+            <span class="strip-item strip-meter" title="How busy the laptop's processor is">CPU <b id="p-cpu">--</b></span>
+            <span class="strip-item strip-meter" title="How much of the laptop's memory is in use">Memory <b id="p-mem">--</b></span>
+            <span class="strip-item" id="strip-battery" title="Laptop battery"><span class="wide-only">Battery</span> <b id="s-battery">--</b></span>
+            <span class="strip-item" title="Internet"><i class="dot" id="p-net-dot" aria-hidden="true"></i><span id="p-net" class="wide-only">Checking</span></span>
+            <span class="strip-item strip-ai" title="Which AI answered last, and the AI mode"><span id="p-provider">nobody yet</span> · <span id="p-mode">auto</span></span>
+            <button type="button" class="strip-item strip-btn" id="strip-mute" title="Microphone"><span id="s-mute">Mic on</span></button>
+            <span class="strip-item strip-time"><b id="p-time">--:--</b></span>
+            <span class="strip-item strip-wake" id="wake-line">Hey Assistant</span>
+          </span>
+        </header>
+
+        <!-- The pinboard: reminders, routines, what was done today, what was refused -->
+        <ul class="pinboard" id="pinboard" aria-label="Pinboard"></ul>
+
+        <!-- The objects in the room. Each one is a real link or button. -->
+        <a class="obj obj-papers" href="#activity" data-screen="activity" aria-keyshortcuts="A"><span class="obj-label">Activity <kbd>A</kbd></span></a>
+        <a class="obj obj-camera" href="#camera" data-screen="camera" aria-keyshortcuts="C"><span class="obj-label">Camera <kbd>C</kbd></span></a>
+        <a class="obj obj-padlock" href="#security" data-screen="security" aria-keyshortcuts="K"><span class="obj-label"><span id="padlock-label">Security</span> <kbd>K</kbd></span></a>
+        <a class="obj obj-drawer" href="#settings" data-screen="settings" aria-keyshortcuts="D"><span class="obj-label">Settings <kbd>D</kbd></span></a>
+        <button type="button" class="obj obj-radio" id="radio-button" aria-pressed="false" aria-keyshortcuts="R"><span class="obj-label"><span id="radio-label">Voice on</span> <kbd>R</kbd></span></button>
+        <button type="button" class="obj obj-lamp" id="lamp-button" aria-keyshortcuts="L Space"><span class="obj-label"><span id="lamp-label">Talk</span> <kbd>L</kbd></span></button>
+
+        <!-- On a phone: the person at the desk, with the lamp and the window -->
+        <div class="stagebox">
+          <div class="scene-narrow" id="scene-narrow"></div>
+          <button type="button" class="obj obj-lamp-narrow" id="lamp-button-narrow"><span class="obj-label"><span id="lamp-label-narrow">Talk</span></span></button>
+          <!-- What the person says: the reply while speaking, why something was
+               refused, what went wrong, and questions that need a yes or a no. -->
+          <div class="bubble" id="bubble" hidden>
+            <p class="bubble-say" id="bubble-say" hidden></p>
+            <p class="notice" id="t-notice" role="status" hidden></p>
+            <div class="confirm" id="t-confirm" hidden>
+              <span id="t-confirm-text"></span>
+              <div class="row">
+                <button class="btn primary" id="confirm-yes">Yes</button>
+                <button class="btn" id="confirm-no">No</button>
+              </div>
+            </div>
           </div>
         </div>
-        <div class="notice" id="t-notice" hidden></div>
+
+        <!-- Answer cards: papers the person holds up -->
+        <aside class="answer-cards" id="answer-cards" aria-label="Answers"></aside>
+
+        <!-- The front of the desk: what you said, and the reply in large text -->
+        <div class="deskfront transcript" id="transcript" aria-live="polite">
+          <div class="heard-row">
+            <p class="heard"><span class="heard-label" id="t-heard-label" hidden>You said: </span><span id="t-heard"></span></p>
+            <div class="chips" id="t-actions"></div>
+          </div>
+          <p class="understood" id="t-understood" hidden></p>
+          <p class="reply" id="t-reply"></p>
+        </div>
       </div>
-      <!-- Answer cards: beside the sphere on a laptop, under the transcript on a phone -->
-      <aside class="answer-cards" id="answer-cards" aria-label="Answers"></aside>
+
+      <div class="home-controls">
+        <!-- The big button that starts and ends a conversation (when this browser's microphone is used) -->
+        <button type="button" class="talk-button" id="talk-button" hidden>
+          <span class="talk-dot" aria-hidden="true"></span>
+          <span class="talk-words"><b id="talk-button-label">Start talking</b><small id="talk-button-hint">One tap. Then just talk: I keep listening after each answer.</small></span>
+        </button>
+        <form class="command-bar" id="command-form" autocomplete="off">
+          <button type="button" class="icon-btn mic" id="mic-button" aria-label="Push to talk" title="Push to talk (Space)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2Z"/></svg>
+          </button>
+          <input id="command-input" type="text" placeholder="Type a command, or say the wake phrase" aria-label="Type a command">
+          <button type="button" class="icon-btn" id="stop-button" aria-label="Stop" title="Stop (Esc)" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>
+          </button>
+          <button type="submit" class="icon-btn" aria-label="Send">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 21 12 4 4l2.5 8L4 20Zm4.2-7.2L7 17l10-5L7 7l1.2 4.2H13v1.6H8.2Z"/></svg>
+          </button>
+        </form>
       </div>
-      </div>
-      <!-- The big button that starts and ends a conversation (when this browser's microphone is used) -->
-      <button type="button" class="talk-button" id="talk-button" hidden>
-        <span class="talk-dot" aria-hidden="true"></span>
-        <span class="talk-words"><b id="talk-button-label">Start talking</b><small id="talk-button-hint">One tap. Then just talk: I keep listening after each answer.</small></span>
-      </button>
-      <form class="command-bar" id="command-form" autocomplete="off">
-        <button type="button" class="icon-btn mic" id="mic-button" aria-label="Push to talk" title="Push to talk (Space)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2Z"/></svg>
-        </button>
-        <input id="command-input" type="text" placeholder="Type a command, or say the wake phrase" aria-label="Type a command">
-        <button type="button" class="icon-btn" id="stop-button" aria-label="Stop" title="Stop (Esc)" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>
-        </button>
-        <button type="submit" class="icon-btn" aria-label="Send">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 21 12 4 4l2.5 8L4 20Zm4.2-7.2L7 17l10-5L7 7l1.2 4.2H13v1.6H8.2Z"/></svg>
-        </button>
-      </form>
     </section>
 
     <!-- ACTIVITY -->
     <section class="screen" id="screen-activity">
       <header class="screen-head">
+        <a class="back" href="#" data-screen="home"><span aria-hidden="true">&larr;</span> Back to the study <kbd>H</kbd></a>
         <h1>Activity</h1>
         <p>Every command, and what was done for it.</p>
       </header>
@@ -129,6 +120,7 @@
     <!-- CAMERA -->
     <section class="screen" id="screen-camera">
       <header class="screen-head">
+        <a class="back" href="#" data-screen="home"><span aria-hidden="true">&larr;</span> Back to the study <kbd>H</kbd></a>
         <h1>Camera</h1>
         <p>Show something to the camera and ask about it.</p>
       </header>
@@ -164,6 +156,7 @@
     <!-- SECURITY -->
     <section class="screen" id="screen-security">
       <header class="screen-head">
+        <a class="back" href="#" data-screen="home"><span aria-hidden="true">&larr;</span> Back to the study <kbd>H</kbd></a>
         <h1>Security</h1>
         <p>Who can give commands, and from which devices.</p>
       </header>
@@ -260,6 +253,7 @@
     <!-- SETTINGS -->
     <section class="screen" id="screen-settings">
       <header class="screen-head">
+        <a class="back" href="#" data-screen="home"><span aria-hidden="true">&larr;</span> Back to the study <kbd>H</kbd></a>
         <h1>Settings</h1>
         <p>Name, voice, language and which AI answers.</p>
       </header>
@@ -277,24 +271,18 @@
           </label>
         </article>
 
-        <article class="card">
+        <article class="card" id="card-look">
           <h2>Look</h2>
-          <label class="field">Colour
-            <span class="segmented" data-setting="accent">
-              <button data-value="cyan">Cyan</button><button data-value="amber">Amber</button><button data-value="violet">Violet</button>
-            </span>
-          </label>
           <div class="row">
-            <label class="switch"><input type="checkbox" id="set-light_theme"><span></span>Light theme</label>
+            <label class="switch"><input type="checkbox" id="set-light_theme"><span></span>Light room (off: dark room)</label>
           </div>
           <div class="row">
             <label class="switch"><input type="checkbox" id="set-reduce_motion"><span></span>Reduce motion</label>
           </div>
-          <p class="hint">With Reduce motion the sphere stands still and screens change without sliding. It is also used when your system asks for less motion.</p>
+          <p class="hint">With Reduce motion nothing in the room moves by itself. The person still changes pose when the assistant listens, thinks, speaks or refuses. It is also used when your system asks for less motion.</p>
           <div class="row">
             <label class="switch"><input type="checkbox" id="set-ui_sounds"><span></span>Soft sounds for wake, done and error</label>
           </div>
-          <p class="hint" id="sphere-line"></p>
         </article>
 
         <article class="card">
@@ -472,13 +460,26 @@
     </section>
   </main>
 
-  <nav class="nav" aria-label="Screens">
-    <button class="nav-btn active" data-screen="home"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="9" fill="none" stroke-width="1.6"/></svg><span>Home</span></button>
-    <button class="nav-btn" data-screen="activity"><svg viewBox="0 0 24 24"><path d="M4 6h16v1.8H4zm0 5.1h16v1.8H4zm0 5.1h10v1.8H4z"/></svg><span>Activity</span></button>
-    <button class="nav-btn" data-screen="camera"><svg viewBox="0 0 24 24"><path d="M9 4 7.5 6H4.8A1.8 1.8 0 0 0 3 7.8v10.4A1.8 1.8 0 0 0 4.8 20h14.4a1.8 1.8 0 0 0 1.8-1.8V7.8A1.8 1.8 0 0 0 19.2 6h-2.7L15 4H9Zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Zm0 1.8a2.7 2.7 0 1 0 0 5.4 2.7 2.7 0 0 0 0-5.4Z"/></svg><span>Camera</span></button>
-    <button class="nav-btn" data-screen="security"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.600-1.700 8-6 8-11V5l-8-3Zm0 2 6 2.300V11c0 3.900-2.500 7.300-6 8.800-3.500-1.500-6-4.900-6-8.800V6.300L12 4Z"/></svg><span>Security</span></button>
-    <button class="nav-btn" data-screen="settings"><svg viewBox="0 0 24 24"><path d="M4 7h9.200a3 3 0 0 0 5.600 0H20V5.200h-1.200a3 3 0 0 0-5.600 0H4V7Zm12-2a1.200 1.200 0 1 1 0 2.400A1.200 1.200 0 0 1 16 5ZM4 13h1.200a3 3 0 0 0 5.600 0H20v-1.800h-9.200a3 3 0 0 0-5.600 0H4V13Zm4-2.100a1.200 1.200 0 1 1 0 2.400 1.200 1.200 0 0 1 0-2.400ZM4 19h9.200a3 3 0 0 0 5.600 0H20v-1.800h-1.200a3 3 0 0 0-5.600 0H4V19Zm12-2.100a1.200 1.200 0 1 1 0 2.400 1.200 1.200 0 0 1 0-2.400Z"/></svg><span>Settings</span></button>
+  <!-- The bar at the bottom (a phone, and the four other screens): the objects of the room -->
+  <nav class="nav" id="nav" aria-label="Screens">
+    <a class="nav-btn active" href="#" data-screen="home"><span class="nav-icon" data-icon="lamp"></span><span>Study</span></a>
+    <a class="nav-btn" href="#activity" data-screen="activity"><span class="nav-icon" data-icon="papers"></span><span>Activity</span></a>
+    <a class="nav-btn" href="#camera" data-screen="camera"><span class="nav-icon" data-icon="camera"></span><span>Camera</span></a>
+    <a class="nav-btn" href="#security" data-screen="security"><span class="nav-icon" data-icon="padlock"></span><span>Security</span></a>
+    <a class="nav-btn" href="#settings" data-screen="settings"><span class="nav-icon" data-icon="drawer"></span><span>Settings</span></a>
+    <button type="button" class="nav-btn" id="nav-radio" aria-pressed="false"><span class="nav-icon" data-icon="radio"></span><span id="nav-radio-label">Voice on</span></button>
   </nav>
+
+  <!-- A note from the pinboard, opened -->
+  <dialog class="dialog note-dialog" id="note-dialog" aria-labelledby="note-title">
+    <p class="note-kind" id="note-kind"></p>
+    <h1 id="note-title"></h1>
+    <div class="note-body" id="note-body"></div>
+    <div class="row dialog-actions">
+      <button type="button" class="btn" id="note-action" hidden></button>
+      <button type="button" class="btn primary" id="note-close">Close</button>
+    </div>
+  </dialog>
 
   <div class="toast" id="toast" role="status" hidden></div>
 

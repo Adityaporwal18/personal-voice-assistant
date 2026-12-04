@@ -1,14 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <radialGradient id="core" cx="42%" cy="38%" r="60%">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="0.3" stop-color="#4fe3ff"/>
-      <stop offset="1" stop-color="#4fe3ff" stop-opacity="0.05"/>
-    </radialGradient>
-  </defs>
-  <rect width="512" height="512" fill="#070b10"/>
-  <circle cx="256" cy="256" r="196" fill="none" stroke="#4fe3ff" stroke-opacity="0.35" stroke-width="4"/>
-  <path d="M256 104a152 152 0 0 1 132 76" fill="none" stroke="#4fe3ff" stroke-width="10" stroke-linecap="round"/>
-  <path d="M256 408a152 152 0 0 1-132-76" fill="none" stroke="#4fe3ff" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="256" cy="256" r="104" fill="url(#core)"/>
+  <!-- The study: the desk lamp on the desk, in front of the blue wall. -->
+  <rect width="512" height="512" fill="#2B5A80"/>
+  <path d="M226 162 L367 214 L448 372 L184 372Z" fill="#FFE27A" opacity="0.26"/>
+  <rect y="372" width="512" height="36" fill="#B9773F"/>
+  <rect y="408" width="512" height="104" fill="#6E4421"/>
+  <path d="M192 364 L150 226 L262 150" fill="none" stroke="#0F2238" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="132" y="356" width="124" height="20" rx="10" fill="#0F2238"/>
+  <g transform="rotate(22 300 150)">
+    <path d="M262 96 h84 l40 88 h-164Z" fill="#E4572E"/>
+    <circle cx="304" cy="186" r="20" fill="#FFE27A"/>
+  </g>
 </svg>
