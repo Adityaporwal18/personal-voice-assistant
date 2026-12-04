@@ -81,7 +81,7 @@ python scripts/autostart.py on     # and "off" to undo it
 - Say **"Hey Assistant"** (or "Hi Assistant", "Okay Assistant", or just "Assistant"), then say your command. You can also say both in one breath.
 - It waits 8 seconds for you to start, and a pause of 1.5 seconds ends the command. A short pause to think does not cut you off.
 - After its reply it keeps listening for 6 seconds, so a follow-up needs no wake phrase.
-- Or press the mic button, tap the sphere, or press the Space key (push-to-talk).
+- Or press the mic button, tap the desk lamp, or press the Space key or L (push-to-talk).
 - Say **"clear"** to take the answer cards off the Home screen.
 - Or type a command in the box.
 - To cut it off while it speaks, just **start talking**. You can also say "stop", "quiet", "chup", "bas" or "ruk jao", press the Stop button, or press Escape.
@@ -119,15 +119,56 @@ It replies in the language you used. Hindi and Hinglish replies are written in D
 
 | Screen | What is on it |
 | --- | --- |
-| Home | The particle sphere, what you said, the reply word by word, and answer cards (weather, timer, lists, battery, web results, camera) |
-| Activity | Every command and the action taken for it, with done, blocked or failed. Also which speech engine heard it and how long each step took |
-| Camera | Live camera, a capture button, the answer shown over the picture, and an English / Hindi / Auto switch for the answer |
-| Security | Voice lock (with the match score), face unlock, PIN, private mode, intruder alerts, phones, and the action log |
-| Settings | Name, voices, language, speech to text, microphone, wake phrase (train and test it), listening times, AI provider, health, routines, and on/off switches for every action |
+| Home | The study: a drawn room with the assistant at the desk. A pinboard with your reminders, routines, what was done today and what was refused. What you said and the reply in large text on the desk front. Answers (weather, timer, lists, battery, web results, camera) as papers the person holds up |
+| Activity | The desk from above: every command is a sheet of paper with a Done, Refused or Failed stamp and the action taken for it. Also which speech engine heard it and how long each step took |
+| Camera | The camera's viewfinder around the live picture, a capture button, the answer on a paper slip under it, and an English / Hindi / Auto switch for the answer |
+| Security | A wall of lockers: voice lock (with the match score), face unlock, PIN, private mode, intruder alerts, phones, and the action log |
+| Settings | The open desk drawer, one folder for each section: name, the look, the character, voices, language, speech to text, microphone, wake phrase (train and test it), listening times, AI provider, health, routines, and on/off switches for every action |
 
 ## The look
 
-Settings, Look: three colours (Cyan, Amber, Violet), a light theme, **Reduce motion** (the sphere stands still and nothing slides; also used when your system asks for less motion), and soft sounds for wake, done and error. The sphere draws about 4,000 points on a laptop and about 2,000 on a phone, and uses fewer by itself if the device cannot keep up. Settings shows how many it draws and how smoothly.
+The app is one drawn room, "The Study". The design came from the mockup in `docs/design/Study.dc.html`.
+
+![The study in the day](docs/screenshots/home-day.png)
+
+**The person at the desk is the assistant.** What it is doing shows in the pose:
+
+| It is | You see |
+| --- | --- |
+| Idle | Works quietly, moves the head a little, blinks |
+| Listening | Looks up at you, the lamp is on, the headset microphone lights up |
+| Thinking | Looks down and types |
+| Speaking | The mouth moves with the voice, a speech bubble shows the reply, the radio shows sound waves |
+| Refusing | Shakes the head, the lamp turns red for two seconds, the bubble says why |
+| Silent mode | A finger on the lips, and a "mute" tag on the radio |
+| A problem, or no internet | Looks puzzled, and the bubble says what is wrong in plain words |
+
+**The things in the room are the app.** Each is a real button with a label and a key:
+
+| Thing | It does | Key |
+| --- | --- | --- |
+| Desk lamp | Starts or stops listening | L or Space |
+| Radio | Silent mode on or off | R |
+| Paper stack | Opens Activity | A |
+| Camera on the shelf | Opens Camera | C |
+| Padlock (closed when the voice lock is on) | Opens Security | K |
+| Desk drawer | Opens Settings | D |
+| Pinboard | Up to six notes, newest first. Tap a note to read it | |
+| "Back to the study" on the other screens | Goes back to the room | H |
+
+**The window follows the clock:** morning from 5 (low sun, birds), day from 10 (high sun, a slow cloud), sunset from 16 (orange sky, the sun at the hills), night from 19 (moon and stars, a stronger lamp). The wall colour changes with it, and one time of day blends slowly into the next. The wall clock shows the real time. After you ask for the weather of your home city, rain, snow, fog or clouds show in the window for three hours.
+
+**Settings, Look:** a light room or a dark room, keep the room at one time of day, **Reduce motion** (nothing moves by itself; the person still changes pose; also used when your system asks for less motion), and soft sounds for wake, done and error.
+
+**Settings, Customize character:** outfit (sweater, T-shirt, collared shirt, hoodie) and its colour, skin tone, hair (short, long, bun, curly, none) and its colour, face shape (round, oval, square), glasses, beard and cap. The choice is saved on the laptop and shown on every screen and on your phones. The page `characters.html` (linked from that panel) draws every combination and checks each one.
+
+<img src="docs/screenshots/character-1.png" alt="A character with a blue hoodie, curly hair and glasses" width="24%"> <img src="docs/screenshots/character-2.png" alt="A character with a collared shirt, no hair and a beard" width="24%"> <img src="docs/screenshots/character-3.png" alt="A character with a green T-shirt, long hair and a cap" width="24%"> <img src="docs/screenshots/character-4.png" alt="A character with a berry sweater, a grey bun and glasses" width="24%">
+
+**On a phone** the room is the person at the desk with the lamp and the window, the pinboard is a row of notes that scrolls sideways, and the other things are in the bar at the bottom.
+
+<img src="docs/screenshots/phone-home.png" alt="The study on a phone" width="300">
+
+More pictures are in `docs/screenshots/`: the four times of day (`home-*.png`), every state of the person (`state-*.png`), four characters, the other screens (`screen-*.png`) and the phone. They were taken with a pretend AI, so the answers in them are examples.
 
 ## Security
 
