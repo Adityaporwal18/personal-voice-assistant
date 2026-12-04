@@ -72,6 +72,16 @@ DEFAULTS: dict[str, object] = {
     "light_theme": False,
     "reduce_motion": False,
     "ui_sounds": True,
+    # The person at the desk: outfit, colours, hair, face shape and extras.
+    "char_outfit": "sweater",
+    "char_outfit_colour": "#F4A259",
+    "char_skin": "#C68642",
+    "char_hair": "short",
+    "char_hair_colour": "#1B1B1B",
+    "char_face": "round",
+    "char_glasses": False,
+    "char_beard": False,
+    "char_cap": False,
     # Let phones on the same Wi-Fi or Tailscale connect.
     "phone_access": True,
     # How many past exchanges the brain sees.
@@ -104,7 +114,18 @@ CHOICES: dict[str, set] = {
     "ai_mode": {"auto", "paid", "free", "offline"},
     "voice_en": {"af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george"},
     "voice_hi": {"hf_alpha", "hf_beta", "hm_omega", "hm_psi"},
+    "char_outfit": {"sweater", "tshirt", "shirt", "hoodie"},
+    "char_hair": {"short", "long", "bun", "curly", "none"},
+    "char_hair_colour": {"#1B1B1B", "#4A2F1B", "#8A3B1E", "#C9A45C", "#9AA3AF"},
+    "char_face": {"round", "oval", "square"},
 }
+
+# Settings that hold a colour, written like #F4A259.
+COLOURS = {"char_outfit_colour", "char_skin", "char_hair_colour"}
+COLOUR_PATTERN = re.compile(r"^#[0-9A-F]{6}$")
+# The settings that make up the look of the person, in the order the page uses.
+CHARACTER = ("outfit", "outfit_colour", "skin", "hair", "hair_colour", "face",
+             "glasses", "beard", "cap")
 
 RANGES: dict[str, tuple[float, float]] = {
     "voice_speed": (0.6, 1.5),
@@ -175,6 +196,10 @@ class Settings:
             if not isinstance(value, str) or len(value) > LONG_TEXT.get(key, 200):
                 raise SettingsError(f"{key} must be short text")
             value = value.strip()
+        if key in COLOURS:
+            value = value.upper()
+            if not COLOUR_PATTERN.match(value):
+                raise SettingsError(f"{key} must be a colour like #F4A259")
         if key in CHOICES and value not in CHOICES[key]:
             raise SettingsError(f"{key} must be one of: {', '.join(sorted(CHOICES[key]))}")
         if key == "assistant_name" and not NAME_PATTERN.match(value):
@@ -182,6 +207,10 @@ class Settings:
         if key == "wake_sounds_like" and value and not SOUNDS_PATTERN.match(value):
             raise SettingsError("Use plain English words only, for example: saw tea")
         return value
+
+    def character(self) -> dict[str, object]:
+        """The look of the person at the desk, as the page draws it."""
+        return {part: self.get(f"char_{part}") for part in CHARACTER}
 
     # Handy shortcuts used in several places.
     @property

@@ -287,3 +287,13 @@ The sphere, the glass panels and the Cyan, Amber and Violet themes are gone. The
 - Puzzled: an error from the laptop, an action that failed, no AI service answering, a missing part, the assistant not running, or no internet on the laptop (not when "Offline only" was chosen on purpose). The bubble says what is wrong in a full sentence.
 - The reason for a refusal stays in the bubble for seven seconds, the red lamp for two.
 - The spoken reply is in the bubble only while it is spoken. In silent mode it is on the front of the desk only.
+
+### 3. Customize the character
+
+- The look is nine settings on the laptop (`char_outfit`, `char_outfit_colour`, `char_skin`, `char_hair`, `char_hair_colour`, `char_face`, `char_glasses`, `char_beard`, `char_cap`). They are checked like every other setting: an unknown outfit, a text that is not a colour, or a hair colour that is not one of the five is refused. A paired phone may change them.
+- One function draws the person from the look (`character.js`), and every drawing uses it: the room, the phone, the preview and the check page. A change is sent to every open page at once, so the phone follows a change made on the laptop.
+- The preview follows the colour picker while it is dragged. The colour is saved when the picker is closed, so the laptop is not written to a hundred times.
+- Outfit colour and skin tone have six presets and a picker for any colour. Hair colour has its five presets only, as the brief lists it.
+- Every part of the head is placed from the shape of the head, so each hair style fits each face. Lines on the outfit turn dark on a light colour and light on a dark one. The rims of the glasses turn light on very dark skin, and the mouth turns light on a dark beard.
+- The check page (`characters.html`, linked from the panel) draws all 4 outfits x 5 hair styles x 3 faces, once for each of the 8 sets of extras, and every pose: 512 drawings. It checks each one in the browser: eyes, brows, mouth, headset and microphone must not be covered, nothing may leave the picture, and the cap must end above the brows.
+- Found with it and fixed: on the round face the sides of the cap came down over the brows. Also changed after looking at the sheets: the hood of the hoodie now lies on the shoulders (raised, some hair styles stuck out through it), the cap is yellow (dark blue was lost against the wall), a bun moves low to the side under a cap, and the finger of the silent pose has an edge so it shows on a face of the same colour.

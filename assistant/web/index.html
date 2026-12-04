@@ -285,6 +285,45 @@
           </div>
         </article>
 
+        <article class="card wide" id="card-character">
+          <h2>Customize character</h2>
+          <p>The person at the desk is the assistant. The look is saved on the laptop and shown on every screen and on your phones. <a href="characters.html" target="_blank" rel="noopener">See every combination</a></p>
+          <div class="character-editor">
+            <div class="character-preview" id="character-preview"></div>
+            <div class="character-options">
+              <div class="field"><span id="char-outfit-label">Outfit</span>
+                <span class="segmented" data-setting="char_outfit" role="group" aria-labelledby="char-outfit-label">
+                  <button type="button" data-value="sweater">Sweater</button><button type="button" data-value="tshirt">T-shirt</button><button type="button" data-value="shirt">Collared shirt</button><button type="button" data-value="hoodie">Hoodie</button>
+                </span>
+              </div>
+              <div class="field"><span id="char-outfit-colour-label">Outfit colour</span>
+                <span class="swatches" data-setting="char_outfit_colour" data-presets="outfit_colour" data-picker="outfit colour" role="group" aria-labelledby="char-outfit-colour-label"></span>
+              </div>
+              <div class="field"><span id="char-skin-label">Skin tone</span>
+                <span class="swatches" data-setting="char_skin" data-presets="skin" data-picker="skin tone" role="group" aria-labelledby="char-skin-label"></span>
+              </div>
+              <div class="field"><span id="char-hair-label">Hair</span>
+                <span class="segmented" data-setting="char_hair" role="group" aria-labelledby="char-hair-label">
+                  <button type="button" data-value="short">Short</button><button type="button" data-value="long">Long</button><button type="button" data-value="bun">Bun</button><button type="button" data-value="curly">Curly</button><button type="button" data-value="none">None</button>
+                </span>
+              </div>
+              <div class="field"><span id="char-hair-colour-label">Hair colour</span>
+                <span class="swatches" data-setting="char_hair_colour" data-presets="hair_colour" role="group" aria-labelledby="char-hair-colour-label"></span>
+              </div>
+              <div class="field"><span id="char-face-label">Face shape</span>
+                <span class="segmented" data-setting="char_face" role="group" aria-labelledby="char-face-label">
+                  <button type="button" data-value="round">Round</button><button type="button" data-value="oval">Oval</button><button type="button" data-value="square">Square</button>
+                </span>
+              </div>
+              <div class="row">
+                <label class="switch"><input type="checkbox" id="set-char_glasses"><span></span>Glasses</label>
+                <label class="switch"><input type="checkbox" id="set-char_beard"><span></span>Beard</label>
+                <label class="switch"><input type="checkbox" id="set-char_cap"><span></span>Cap</label>
+              </div>
+            </div>
+          </div>
+        </article>
+
         <article class="card">
           <h2>Voice and language</h2>
           <label class="field">Language you speak

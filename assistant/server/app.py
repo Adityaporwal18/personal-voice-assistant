@@ -43,7 +43,10 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 PHONE_SETTINGS = {"ai_mode", "private_mode", "light_theme", "reduce_motion", "ui_sounds",
                   "language", "voice_en", "voice_hi",
                   "voice_speed", "home_city", "extra_words", "camera_language", "silent_mode",
-                  "contacts"}
+                  "contacts",
+                  # the look of the person at the desk
+                  "char_outfit", "char_outfit_colour", "char_skin", "char_hair",
+                  "char_hair_colour", "char_face", "char_glasses", "char_beard", "char_cap"}
 PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "tailscale-user-login")
 MAX_UPLOAD = 12 * 1024 * 1024
 VOICE_SAMPLES_NEEDED = 5
@@ -165,6 +168,7 @@ def create_app(core, runtime=None) -> FastAPI:
             "mic_muted": settings.get("mic_muted"),
             "look": {"light": settings.get("light_theme"), "calm": settings.get("reduce_motion"),
                      "sounds": settings.get("ui_sounds")},
+            "character": settings.character(),
             "state": core.state_of(who.device),
             "device": {"id": who.device, "name": who.name, "local": who.local},
             # The waiting times of a conversation, for the app to show.

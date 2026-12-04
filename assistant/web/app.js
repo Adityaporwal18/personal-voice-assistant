@@ -5,6 +5,7 @@
 //   - one live connection (/ws) on which the backend pushes events and sound
 
 import { Scene, objectIcon } from "./scene.js";
+import { PRESETS, COLOUR_NAMES, cleanLook, portraitSvg } from "./character.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (ch) => (
@@ -117,6 +118,7 @@ async function loadState() {
   store.me = store.info.device;
   store.serverState = store.info.state;
   applyLook(store.info.look);
+  applyCharacter(store.info.character);
   applyIdentity(store.info.name);
   renderBadges();
   renderParts();
@@ -253,6 +255,7 @@ function onEvent(event) {
       break;
     case "settings":
       if (event.look) applyLook(event.look);
+      if (event.character) applyCharacter(event.character);
       applyIdentity(event.name);
       $("p-mode").textContent = event.mode;
       if (store.info && event.silent !== undefined) {
@@ -1696,7 +1699,8 @@ $("pin-form").addEventListener("submit", async (event) => {
 const SWITCHES = ["wake_enabled", "phone_access", "voice_lock", "face_unlock", "private_mode",
   "silent_mode", "barge_in", "echo_cancellation", "noise_suppression", "auto_gain", "cloud_stt",
   "think_ahead", "live_transcript", "intruder_alert", "share_active_app", "mic_muted", "mute_hotkey",
-  "sound_wake", "sound_idle", "light_theme", "reduce_motion", "ui_sounds"];
+  "sound_wake", "sound_idle", "light_theme", "reduce_motion", "ui_sounds",
+  "char_glasses", "char_beard", "char_cap"];
 
 const MODE_HINTS = {
   auto: "Claude answers first. If it fails, Gemini, then Groq, then the offline model take over.",
@@ -1718,8 +1722,61 @@ async function saveSetting(key, value) {
     applyLook({ light: result.settings.light_theme, calm: result.settings.reduce_motion,
       sounds: result.settings.ui_sounds });
   }
+  if (key.startsWith("char_")) applyCharacter(characterFrom(result.settings));
   return result;
 }
+
+// --- settings: the look of the person ---------------------------------------------------------------
+
+const CHARACTER_PARTS = ["outfit", "outfit_colour", "skin", "hair", "hair_colour", "face", "glasses", "beard", "cap"];
+const characterFrom = (settings) => Object.fromEntries(CHARACTER_PARTS.map((part) => [part, settings[`char_${part}`]]));
+
+// The look of the person: in the room, on the phone and in the preview.
+function applyCharacter(look) {
+  if (!look) return;
+  store.character = cleanLook(look);
+  scene.setLook(store.character);
+  renderCharacterEditor();
+}
+
+function renderCharacterEditor() {
+  const look = store.character || cleanLook();
+  $("character-preview").innerHTML = portraitSvg(look, { uid: "preview" });
+  document.querySelectorAll(".swatches").forEach((group) => {
+    const colour = look[group.dataset.setting.replace("char_", "")];
+    group.querySelectorAll(".swatch").forEach((button) => {
+      const chosen = button.dataset.value === colour;
+      button.classList.toggle("active", chosen);
+      button.setAttribute("aria-pressed", String(chosen));
+    });
+    const picker = group.querySelector('input[type="color"]');
+    if (picker) picker.value = colour.toLowerCase();
+  });
+}
+
+// The round colour buttons, and a picker for any other colour where the design asks for one.
+document.querySelectorAll(".swatches").forEach((group) => {
+  const key = group.dataset.setting, part = key.replace("char_", "");
+  group.innerHTML = PRESETS[group.dataset.presets].map((colour) => (
+    `<button type="button" class="swatch" data-value="${esc(colour)}" style="--swatch:${esc(colour)}"`
+    + ` aria-label="${esc(COLOUR_NAMES[colour] || colour)}" title="${esc(COLOUR_NAMES[colour] || colour)}"></button>`)).join("")
+    + (group.dataset.picker ? `<label>Other <input type="color" aria-label="Pick any ${esc(group.dataset.picker)}"></label>` : "");
+  // The preview follows at once. The colour is saved when it is chosen.
+  const choose = (colour, save) => {
+    store.character = cleanLook({ ...store.character, [part]: colour });
+    renderCharacterEditor();
+    if (save) saveSetting(key, colour.toUpperCase());
+  };
+  group.addEventListener("click", (event) => {
+    const button = event.target.closest(".swatch");
+    if (button) choose(button.dataset.value, true);
+  });
+  const picker = group.querySelector('input[type="color"]');
+  if (picker) {
+    picker.addEventListener("input", () => choose(picker.value, false));
+    picker.addEventListener("change", () => choose(picker.value, true));
+  }
+});
 
 async function loadSettings() {
   await run(async () => {
@@ -1739,6 +1796,7 @@ async function loadSettings() {
     startMicMeter();
     loadCorrections();
     setSliders(settings);
+    applyCharacter(characterFrom(settings));
     for (const key of SWITCHES) if ($(`set-${key}`) && key in settings) $(`set-${key}`).checked = settings[key];
     $("barge-hint").hidden = !store.me.local;
     for (const key of ["voice_en", "voice_hi"]) {

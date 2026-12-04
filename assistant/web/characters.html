@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en" data-theme="dark" class="calm">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Character check</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="scene.css">
+<style>
+  body { overflow: auto; background: #2B5A80; color: #FBF7EC; }
+  main { padding: 20px 24px 60px; }
+  h1 { font: 700 26px/1.2 "Space Grotesk", sans-serif; margin: 0 0 6px; }
+  h2 { font: 700 18px/1.2 "Space Grotesk", sans-serif; margin: 26px 0 10px; }
+  #result { font-weight: 600; margin: 8px 0; }
+  #result.bad { color: #FFD0C2; }
+  #faults { margin: 0; padding-left: 20px; font-size: 14px; }
+  .sheet { display: grid; grid-template-columns: repeat(var(--columns, 6), 1fr); gap: 10px; }
+  figure { margin: 0; background: #1F4466; border-radius: 6px; padding: 6px 6px 4px; }
+  figure.fault { outline: 3px solid #E4572E; }
+  figure svg { display: block; width: 100%; height: auto; }
+  figcaption { font-size: 12px; text-align: center; padding-top: 3px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Character check</h1>
+  <p>Every outfit with every hair style and face shape, with and without the extras, and every pose.
+     The page checks each drawing: the eyes, brows, mouth and headset must not be covered.
+     Add <code>?move=1</code> to the address to see the poses move.</p>
+  <p id="result" role="status">Checking…</p>
+  <ul id="faults"></ul>
+  <div id="sheets"></div>
+</main>
+<script type="module">
+import { CHOICES, PRESETS, LABELS, portraitSvg } from "./character.js";
+
+const params = new URLSearchParams(location.search);
+if (params.get("move")) document.documentElement.classList.remove("calm");
+const only = params.get("only");                       // show one group only (for pictures)
+const columns = Number(params.get("columns")) || 6;
+const oneOutfit = params.get("outfit");                // show one outfit only (for pictures)
+
+const EXTRAS = [[], ["glasses"], ["beard"], ["cap"], ["glasses", "beard"], ["glasses", "cap"], ["beard", "cap"], ["glasses", "beard", "cap"]];
+const POSES = [
+  ["idle", "", "Idle"], ["listening", "", "Listening"], ["thinking", "", "Thinking"],
+  ["speaking", "no-level", "Speaking"], ["idle", "is-blocked", "Refused"],
+  ["idle", "pose-shh is-silent", "Silent mode"], ["idle", "is-puzzled", "Puzzled"],
+  ["idle", "pose-hold", "Holding a paper"],
+];
+
+let number = 0;
+function lookFor(outfit, hair, face, extras, n) {
+  return {
+    outfit, hair, face,
+    outfit_colour: PRESETS.outfit_colour[n % PRESETS.outfit_colour.length],
+    skin: PRESETS.skin[(n * 5 + 1) % PRESETS.skin.length],
+    hair_colour: PRESETS.hair_colour[(n * 3) % PRESETS.hair_colour.length],
+    glasses: extras.includes("glasses"), beard: extras.includes("beard"), cap: extras.includes("cap"),
+  };
+}
+
+function cell(look, caption, state = "idle", extra = "") {
+  number += 1;
+  const figure = document.createElement("figure");
+  figure.innerHTML = portraitSvg(look, { uid: `c${number}`, state, extra }) + `<figcaption></figcaption>`;
+  figure.querySelector("figcaption").textContent = caption;
+  figure.dataset.caption = caption;
+  figure.dataset.pose = extra;
+  figure.dataset.state = state;
+  figure.dataset.beard = look.beard ? "1" : "";
+  figure.dataset.cap = look.cap ? "1" : "";
+  figure.dataset.hair = look.hair;
+  return figure;
+}
+
+function sheet(key, title, cells) {
+  if (only && only !== key) return;
+  const section = document.createElement("section");
+  section.id = `sheet-${key}`;
+  section.innerHTML = `<h2></h2><div class="sheet" style="--columns:${columns}"></div>`;
+  section.querySelector("h2").textContent = title;
+  section.querySelector(".sheet").append(...cells);
+  document.getElementById("sheets").append(section);
+}
+
+// Every outfit, hair style and face shape, once for each set of extras.
+for (const extras of EXTRAS) {
+  const cells = [];
+  let n = 0;
+  for (const outfit of CHOICES.outfit) for (const hair of CHOICES.hair) for (const face of CHOICES.face) {
+    if (oneOutfit && outfit !== oneOutfit) { n += 1; continue; }
+    cells.push(cell(lookFor(outfit, hair, face, extras, n), `${LABELS[outfit]} · ${LABELS[hair]} · ${LABELS[face]}`));
+    n += 1;
+  }
+  const name = extras.length ? extras.join("-") : "plain";
+  sheet(name, extras.length ? `With ${extras.join(", ")}` : "No extras", cells);
+}
+
+// Every pose, for each outfit and a few heads.
+{
+  const cells = [];
+  let n = 0;
+  for (const [state, extra, label] of POSES) {
+    for (const outfit of CHOICES.outfit) {
+      const hair = CHOICES.hair[n % CHOICES.hair.length], face = CHOICES.face[n % CHOICES.face.length];
+      const extras = EXTRAS[n % EXTRAS.length];
+      cells.push(cell(lookFor(outfit, hair, face, extras, n), `${label} · ${LABELS[outfit]}`, state, extra));
+      n += 1;
+    }
+  }
+  sheet("poses", "Every pose", cells);
+}
+
+// --- the check -------------------------------------------------------------------------------
+// A point of the drawing (in its own units) must show the part that belongs there.
+
+function partAt(svg, x, y) {
+  const point = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
+  // The topmost part that can be seen: parts of other poses are there too, but hidden.
+  for (const hit of document.elementsFromPoint(point.x, point.y)) {
+    if (!svg.contains(hit) || hit === svg) continue;
+    let shown = true;
+    for (let part = hit; part && part !== svg; part = part.parentElement) {
+      if (Number(getComputedStyle(part).opacity) === 0) { shown = false; break; }
+    }
+    if (shown) return hit;
+  }
+  return null;
+}
+const within = (element, selector) => !!element && !!element.closest(selector);
+
+function check(figure) {
+  const svg = figure.querySelector("svg");
+  const faults = [];
+  const must = (what, x, y, selector) => {
+    if (!within(partAt(svg, x, y), selector)) faults.push(what);
+  };
+  const face = svg.querySelector(".ch-face").getBBox();
+  const pose = figure.dataset.pose, state = figure.dataset.state;
+  const still = !/blocked|puzzled|shh/.test(pose) && state === "idle";     // the head is in its plain place
+  if (still) {
+    must("left eye", 647, 414, ".ch-eyes, .ch-glasses");
+    must("right eye", 673, 414, ".ch-eyes, .ch-glasses");
+    must("left brow", 647, 402.2, ".ch-brows");
+    must("right brow", 673, 402.2, ".ch-brows");
+    must("mouth", 660, 430.5, ".ch-mouth");
+    must("headset band", 660, face.y + 2, ".ch-headset");
+    must("left ear cup", face.x - 4, 418, ".ch-headset");
+    must("right ear cup", face.x + face.width + 4, 418, ".ch-headset");
+    must("microphone", face.x + 21, 446, ".ch-headset");
+    must("cheek", face.x + 7, 424, ".ch-face, .ch-headset" + (figure.dataset.beard ? ", [clip-path]" : ""));
+    must("neck", 660, 458, ".ch-neck, [clip-path], .ch-arm-shh");
+  }
+  // The parts must stay inside the picture and above the desk.
+  const view = svg.viewBox.baseVal;
+  for (const part of svg.querySelectorAll(".ch-hair, .ch-hair-back, .ch-cap, .ch-headset, .ch-glasses, .ch-torso")) {
+    const box = part.getBBox();
+    if (!box.width) continue;
+    if (box.x < view.x + 2 || box.x + box.width > view.x + view.width - 2 || box.y < view.y + 2) faults.push(`${part.getAttribute("class")} leaves the picture`);
+    if (box.y + box.height > 581 && !part.classList.contains("ch-torso")) faults.push(`${part.getAttribute("class")} goes below the desk`);
+  }
+  // The cap's peak must end above the brows, and glasses must sit on the face.
+  const cap = svg.querySelector(".ch-cap");
+  if (cap && cap.getBBox().y + cap.getBBox().height > 400.5) faults.push("the cap covers the brows");
+  const glasses = svg.querySelector(".ch-glasses");
+  if (glasses) {
+    const box = glasses.getBBox();
+    if (box.x < face.x - 4 || box.x + box.width > face.x + face.width + 4) faults.push("the glasses are wider than the face");
+  }
+  figure.classList.toggle("fault", faults.length > 0);
+  return faults;
+}
+
+function checkAll() {
+  const list = document.getElementById("faults");
+  list.innerHTML = "";
+  let bad = 0, total = 0;
+  for (const figure of document.querySelectorAll("figure")) {
+    // elementFromPoint only sees what is on the screen: bring each drawing into view first.
+    figure.scrollIntoView({ block: "center" });
+    const faults = check(figure);
+    total += 1;
+    if (faults.length) {
+      bad += 1;
+      const item = document.createElement("li");
+      item.textContent = `${figure.closest("section").querySelector("h2").textContent} · ${figure.dataset.caption}: ${faults.join(", ")}`;
+      list.append(item);
+    }
+  }
+  window.scrollTo(0, 0);
+  const result = document.getElementById("result");
+  result.textContent = bad ? `${bad} of ${total} drawings have a fault.` : `All ${total} drawings pass.`;
+  result.classList.toggle("bad", bad > 0);
+  window.characterCheck = { total, bad, faults: [...list.children].map((item) => item.textContent) };
+}
+
+document.fonts.ready.then(() => requestAnimationFrame(checkAll));
+</script>
+</body>
+</html>

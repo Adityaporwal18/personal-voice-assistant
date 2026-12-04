@@ -111,6 +111,7 @@ def publish_settings(core) -> None:
                         look={"light": bool(core.settings.get("light_theme")),
                               "calm": bool(core.settings.get("reduce_motion")),
                               "sounds": bool(core.settings.get("ui_sounds"))},
+                        character=core.settings.character(),
                         silent=bool(core.settings.get("silent_mode")),
                         mic_muted=bool(core.settings.get("mic_muted")))
 
