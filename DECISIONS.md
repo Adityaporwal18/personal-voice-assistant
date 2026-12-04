@@ -307,3 +307,15 @@ The sphere, the glass panels and the Cyan, Amber and Violet themes are gone. The
 - Weather in the window: the laptop remembers the last weather report for three hours (in memory only, so it is gone after a restart). Only a report for the home city counts, because the window looks out on your town, not on a city you only asked about. Rain, snow, fog, clouds and storms are drawn over the sky of the current time of day.
 - At night the lamp's arm and the radio's aerial are drawn lighter than the wall. In their day colour they could not be seen on the night wall, and the lamp is a button.
 - The light room has its own wall colour for each time of day (a pale blue by day, a warm tone at sunset, a grey blue at night), with dark text.
+
+### 5. The objects are the app
+
+- The pinboard shows only what the laptop really keeps (`assistant/room.py`): reminders, alarms and timers that are waiting, saved routines, one note "Done today" with the number and the newest three, and one note for each request the safety gate refused today. Nothing is made up, and an empty board says so.
+- Six notes at most, newest first. Up to four are large, as in the mockup. Five and six are set in three columns. More than six: a small "+3 more in Activity" link.
+- "Done today" is one note and not one per action, or a busy day would push every reminder off the board.
+- A note that was not on the board a moment ago drops in. The board is read again after every action, when a reminder rings, when a routine is saved, and every two minutes.
+- Tapping a note opens it: the full text, the steps of a routine, the list of what was done with the times, or what was asked and why it was refused, with a button to Activity or Settings.
+- Shortcuts, shown on each label: L (or Space) the lamp, R the radio, A Activity, C Camera, K Security ("key"; S would be taken twice), D Settings ("drawer"), H back to the study, Escape stops. They do nothing while you type, while a dialog is open, or with Control or Command held.
+- The padlock is closed when the voice lock is on and your voice is enrolled, the same rule the lock itself uses. Otherwise it hangs open.
+- Answer cards are papers the person holds up: three show, the newest open and two as headings. While the assistant speaks, the bubble stands on top of the pile. "Clear" takes the papers away, as before.
+- On a phone the pinboard is a strip of cork above the room with the notes in a row that scrolls sideways.

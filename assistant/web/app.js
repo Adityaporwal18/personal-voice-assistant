@@ -1058,6 +1058,11 @@ function removeCard(box) {
   setTimeout(gone, 600);
 }
 
+// The speech bubble stands on top of the pile of papers, however tall the pile is.
+new ResizeObserver(() => {
+  $("screen-home").style.setProperty("--pile", `${$("answer-cards").offsetHeight}px`);
+}).observe($("answer-cards"));
+
 // With a card on show, the person holds it up.
 function cardsChanged() {
   const any = !!document.querySelector("#answer-cards .acard:not(.leaving)");
@@ -1097,10 +1102,23 @@ async function answerQuestion(yes) {
   await run(() => api("/api/confirm", { method: "POST", body: { yes } }));
 }
 
+// Keyboard shortcuts. Each object in the room has one, shown on its label:
+// L (or Space) lamp, R radio, A activity, C camera, K security ("key"),
+// D settings ("drawer"), H back to the study, Escape stops.
+const SHORTCUT_SCREENS = { a: "activity", c: "camera", k: "security", d: "settings", h: "home" };
+
 document.addEventListener("keydown", (event) => {
-  const typing = ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(event.target.tagName);
-  if (event.code === "Space" && !typing && activeScreen() === "home") { event.preventDefault(); talk(); }
-  if (event.key === "Escape") stopEverything();
+  if (event.key === "Escape") { stopEverything(); return; }
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) || event.target.isContentEditable;
+  if (typing || document.querySelector("dialog[open]") || !$("gate").hidden) return;
+  const onButton = event.target.tagName === "BUTTON" || event.target.tagName === "A";
+  const home = activeScreen() === "home";
+  const key = event.key.toLowerCase();
+  if (event.code === "Space" && !onButton && home) { event.preventDefault(); talk(); return; }
+  if (key === "l" && home) { event.preventDefault(); talk(); return; }
+  if (key === "r" && home) { event.preventDefault(); toggleSilent(); return; }
+  if (SHORTCUT_SCREENS[key]) { event.preventDefault(); showScreen(SHORTCUT_SCREENS[key]); }
 });
 
 // --- the room's real data: the weather in the window (and the notes on the pinboard) ---------------
@@ -1122,7 +1140,58 @@ function boardSoon() {
   boardTimer = setTimeout(loadBoard, 500);
 }
 
-function renderBoard() { /* the notes: see "the pinboard" */ }
+// --- home: the pinboard --------------------------------------------------------------------------
+//
+// Real notes: reminders that are waiting, saved routines, what was done today
+// and what was refused. At most six, newest first. A note that was not there
+// before drops onto the board. Tapping a note opens it.
+
+const board = { notes: [], known: null };
+
+function renderBoard(data) {
+  const notes = data.notes || [];
+  const pinboard = $("pinboard");
+  const fresh = (note) => board.known !== null && !board.known.has(note.id + "|" + (note.count || ""));
+  pinboard.dataset.count = String(notes.length);
+  pinboard.innerHTML = notes.map((note, index) => `<li>
+      <button type="button" class="note${fresh(note) ? " fresh" : ""}" data-kind="${esc(note.kind)}" data-index="${index}" aria-haspopup="dialog">
+        <span class="note-label">${esc(note.label)}</span>
+        <span class="note-title">${esc(note.title)}</span>
+        <span class="note-body">${esc(note.body)}</span>
+      </button></li>`).join("")
+    + (notes.length ? "" : `<li><div class="note" data-kind="empty">
+        <span class="note-label">Pinboard</span>
+        <span class="note-body">Nothing is pinned yet. Reminders, routines and what I did today show up here.</span></div></li>`)
+    + (data.more ? `<li class="board-more-item"><a class="board-more" href="#activity" data-screen="activity">+${Number(data.more)} more in Activity</a></li>` : "");
+  board.notes = notes;
+  board.known = new Set(notes.map((note) => note.id + "|" + (note.count || "")));
+}
+
+$("pinboard").addEventListener("click", (event) => {
+  const button = event.target.closest("button.note");
+  if (button) openNote(board.notes[Number(button.dataset.index)]);
+});
+
+const NOTE_SCREENS = { activity: "Open Activity", settings: "Open Settings" };
+
+function openNote(note) {
+  if (!note) return;
+  const dialog = $("note-dialog");
+  dialog.dataset.kind = note.kind;
+  $("note-kind").textContent = note.label;
+  $("note-title").textContent = note.kind === "done" ? `${note.title} done today` : note.title;
+  $("note-body").innerHTML = (note.lines?.length ? note.lines : [note.body]).map((line) => `<p>${esc(line)}</p>`).join("");
+  const action = $("note-action");
+  action.hidden = !NOTE_SCREENS[note.screen];
+  action.textContent = NOTE_SCREENS[note.screen] || "";
+  action.dataset.screen = note.screen || "";
+  dialog.showModal();
+}
+$("note-close").addEventListener("click", () => $("note-dialog").close());
+$("note-action").addEventListener("click", () => {
+  $("note-dialog").close();
+  showScreen($("note-action").dataset.screen);
+});
 
 // --- the status line ---------------------------------------------------------------------------------
 
@@ -2152,6 +2221,7 @@ $("routine-save").addEventListener("click", async () => {
   $("routine-name").value = "";
   $("routine-steps").innerHTML = "";
   loadRoutines();
+  boardSoon();                       // the new routine is pinned to the board
 });
 $("routine-list").addEventListener("click", async (event) => {
   const start = event.target.closest("[data-run-routine]");
@@ -2168,6 +2238,7 @@ $("routine-list").addEventListener("click", async (event) => {
   if (remove) {
     await run(() => api(`/api/routines/${remove.dataset.deleteRoutine}`, { method: "DELETE" }));
     loadRoutines();
+    boardSoon();
   }
 });
 

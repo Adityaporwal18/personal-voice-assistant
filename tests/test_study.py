@@ -7,7 +7,7 @@ import numpy as np
 
 from assistant.audio.io import Player
 
-from .fakes import FakeProvider
+from .fakes import FakeProvider, call
 from .helpers import make_core
 from .test_long_reply import PretendCard
 
@@ -406,3 +406,122 @@ def test_the_wall_clock_shows_the_laptops_time(data_dir, monkeypatch, tmp_path):
         assert hand in scene and hand in css
     assert re.search(r"\.sc-hand-sec \{[^}]*animation: sc-tick 60s linear infinite", css)   # the second hand moves
     assert "--hour-turn" in scene and "--minute-turn" in scene
+
+
+# --- 5. the objects are the app --------------------------------------------------------------------
+
+def test_the_pinboard_shows_real_notes(data_dir, monkeypatch, tmp_path):
+    FakeLaptop(monkeypatch, tmp_path)
+    core, _ = make_core(data_dir)
+    assert core.room.notes() == {"notes": [], "more": 0}                 # nothing is made up
+
+    now = time.time()
+    reminder = core.scheduler.add("reminder", now + 3600, "Call mom")
+    core.routines.save("study mode", [{"action": "open_app", "args": {"app": "Notes"}},
+                                      {"action": "set_volume", "args": {"level": 20}}])
+    core.log.add("open_app", {"app": "chrome"}, "done", "", "gemini", "laptop")
+    core.log.add("set_volume", {"level": 30}, "done", "", "gemini", "laptop")
+    core.log.add("open_app", {"app": "Paytm"}, "blocked", "Payments, banking and UPI are blocked.", "gemini", "laptop")
+    core.log.add("open_app", {"app": "chrome"}, "asked", "open chrome", "gemini", "laptop")   # a question is no note
+    board = core.room.notes()
+    by_kind = {note["kind"]: note for note in board["notes"]}
+    assert set(by_kind) == {"reminder", "routine", "done", "refused"} and board["more"] == 0
+
+    assert by_kind["reminder"]["title"] == "Call mom" and by_kind["reminder"]["label"] == "Reminder"
+    assert by_kind["reminder"]["body"].startswith("today at") or by_kind["reminder"]["body"].startswith("tomorrow at")
+    assert by_kind["routine"]["title"] == "study mode" and by_kind["routine"]["body"].startswith("2 steps")
+    assert len(by_kind["routine"]["lines"]) == 2 and "Notes" in by_kind["routine"]["lines"][0]
+    # Everything done today is one note with the number, and the newest three in words.
+    assert by_kind["done"]["title"] == "2" and by_kind["done"]["count"] == 2
+    assert "volume" in by_kind["done"]["body"] and len(by_kind["done"]["lines"]) == 2
+    # A refused request says what was asked and why it was refused.
+    assert "Paytm" in by_kind["refused"]["title"]
+    assert by_kind["refused"]["body"] == "Payments, banking and UPI are blocked."
+    for note in board["notes"]:
+        assert note["id"] and note["label"] and note["title"] and note["lines"] and note["screen"] in ("activity", "settings")
+
+    # Newest first.
+    assert [note["at"] for note in board["notes"]] == sorted((note["at"] for note in board["notes"]), reverse=True)
+    # A reminder that is cancelled (or has rung) leaves the board.
+    core.scheduler.cancel(reminder)
+    assert "reminder" not in {note["kind"] for note in core.room.notes()["notes"]}
+    # A timer has no words of its own: its note says when it rings.
+    core.scheduler.add("timer", now + 600, "")
+    timer = next(note for note in core.room.notes()["notes"] if note["kind"] == "reminder")
+    assert timer["label"] == "Timer" and timer["title"].startswith("Rings at ")
+
+
+def test_the_pinboard_holds_six_notes_at_most_and_only_today(data_dir, monkeypatch, tmp_path):
+    FakeLaptop(monkeypatch, tmp_path)
+    core, _ = make_core(data_dir)
+    now = time.time()
+    for n in range(9):
+        core.scheduler.add("reminder", now + 600 * (n + 1), f"Reminder {n}")
+        time.sleep(0.002)
+    board = core.room.notes()
+    assert len(board["notes"]) == 6 and board["more"] == 3
+    assert board["notes"][0]["title"] == "Reminder 8"                      # the newest one is first
+    # What was done or refused on another day is not on today's board.
+    core.log.add("open_app", {"app": "chrome"}, "done", "", "gemini", "laptop")
+    core.log.add("open_app", {"app": "Paytm"}, "blocked", "Payments are blocked.", "gemini", "laptop")
+    core.db.execute("UPDATE action_log SET ts = ?", (now - 2 * 86400,))
+    assert {note["kind"] for note in core.room.notes()["notes"]} == {"reminder"}
+    # The page gets the same through the API.
+    told = browser(core).get("/api/board").json()
+    assert len(told["notes"]) == 6 and told["more"] == 3 and told["weather"] is None
+
+
+def test_a_refused_request_is_pinned_when_the_safety_gate_refuses_it(data_dir, monkeypatch, tmp_path):
+    """The note comes from the real gate, not from the page."""
+    FakeLaptop(monkeypatch, tmp_path)
+    core, _ = make_core(data_dir, decide=call("open_app", app="Paytm"))
+    reply = core.brain.handle("open paytm and pay 500 rupees")
+    assert [outcome.status for outcome in reply.outcomes] == ["blocked"]
+    refused = [note for note in core.room.notes()["notes"] if note["kind"] == "refused"]
+    assert len(refused) == 1 and "Paytm" in refused[0]["title"]
+    assert "blocked" in refused[0]["body"].lower()
+
+
+def test_every_object_in_the_room_is_a_real_control_with_a_label_and_a_key():
+    page = (WEB / "index.html").read_text()
+    home = page[page.index('id="screen-home"'):page.index('id="screen-activity"')]
+    links = {"papers": ("activity", "A"), "camera": ("camera", "C"), "padlock": ("security", "K"),
+             "drawer": ("settings", "D")}
+    for thing, (screen, key) in links.items():
+        tag = re.search(rf'<a class="obj obj-{thing}"[^>]*>(.*?)</a>', home, re.S)
+        assert tag, thing
+        assert f'href="#{screen}"' in tag.group(0) and f'data-screen="{screen}"' in tag.group(0)
+        assert "obj-label" in tag.group(1) and f"<kbd>{key}</kbd>" in tag.group(1), thing
+    for thing, key, ident in (("radio", "R", "radio-button"), ("lamp", "L", "lamp-button")):
+        tag = re.search(rf'<button[^>]*id="{ident}"[^>]*>(.*?)</button>', home, re.S)
+        assert tag and f"obj-{thing}" in tag.group(0) and 'type="button"' in tag.group(0), thing
+        assert "obj-label" in tag.group(1) and f"<kbd>{key}</kbd>" in tag.group(1), thing
+
+    css = styles()
+    assert ".obj:hover .obj-label, .obj:focus-visible .obj-label" in css and ".obj:focus-visible {" in css
+    assert ".note:focus-visible" in css and ".note:hover" in css
+    assert ".is-locked .sc-shackle" in css                                   # the padlock closes
+
+    script = (WEB / "app.js").read_text()
+    assert '$("radio-button").addEventListener("click", toggleSilent);' in script
+    assert '$("lamp-button").addEventListener("click", talk);' in script
+    assert "const locked = !!(security.voice_enrolled && security.voice_lock);" in script
+    assert "scene.setLocked(locked);" in script
+    # The keys: L and Space talk, R the radio, A C K D open a screen, H goes back. Never while typing.
+    assert 'const SHORTCUT_SCREENS = { a: "activity", c: "camera", k: "security", d: "settings", h: "home" };' in script
+    assert 'if (key === "l" && home)' in script and 'if (key === "r" && home)' in script
+    assert 'if (typing || document.querySelector("dialog[open]")' in script
+
+
+def test_notes_and_cards_are_drawn_from_text_only():
+    script = (WEB / "app.js").read_text()
+    board = script[script.index("function renderBoard(data)"):script.index("const NOTE_SCREENS")]
+    for value in ("note.kind", "note.label", "note.title", "note.body"):
+        assert f"${{esc({value})}}" in board, value
+    assert "Number(data.more)" in board and 'class="note${fresh(note) ? " fresh" : ""}"' in board
+    opened = script[script.index("function openNote(note)"):script.index('$("note-close")')]
+    assert ".map((line) => `<p>${esc(line)}</p>`)" in opened and "textContent = note.label" in opened
+    # Answer cards are papers the person holds up; "clear" takes them away.
+    assert "scene.setHolding(any);" in script and "if (reply.ui?.clear_cards) clearCards();" in script
+    css = styles()
+    assert ".poses.pose-hold .ch-arm-hold" in css and "@keyframes note-drop" in css

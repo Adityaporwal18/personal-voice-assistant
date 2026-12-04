@@ -85,10 +85,12 @@ class Room:
             "SELECT id, created FROM schedule WHERE status = 'pending'")}
         for item in core.scheduler.pending():
             label = LABELS.get(item["kind"], "Reminder")
+            # A timer or an alarm has no words of its own: its note shows when it rings.
+            title = _short(item["text"], 60) or f"Rings at {_clock(item['due'])}"
             notes.append({
                 "id": f"schedule-{item['id']}", "kind": "reminder", "label": label,
-                "title": _short(item["text"] or label, 60), "body": item["when"],
-                "lines": [f"{label}: {_short(item['text'] or label, 200)}", f"Due {item['when']}."],
+                "title": title, "body": item["when"],
+                "lines": [f"{label}: {_short(item['text'], 200) or title}", f"Due {item['when']}."],
                 "screen": "activity", "at": created.get(item["id"], item["due"]), "due": item["due"]})
 
         # Saved routines.

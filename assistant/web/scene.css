@@ -332,21 +332,22 @@ html.calm .poses[data-state="listening"] .ch-mic-glow { opacity: 0.8; transform:
     grid-auto-rows: calc(110 * var(--u));
     gap: calc(12 * var(--u)) calc(22 * var(--u));
     align-content: start;
-    --note-label: max(9.5px, calc(11.5 * var(--u)));
-    --note-title: max(13px, calc(20 * var(--u)));
-    --note-body: max(10.5px, calc(13 * var(--u)));
+    /* Sizes at which a label, two lines of title and two lines of text fit on a note. */
+    --note-label: max(9px, calc(11 * var(--u)));
+    --note-title: max(12.5px, calc(18 * var(--u)));
+    --note-body: max(10px, calc(12.5 * var(--u)));
   }
   .pinboard[data-count="5"], .pinboard[data-count="6"] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: calc(12 * var(--u)) calc(12 * var(--u));
     padding-inline: calc(12 * var(--u));
-    --note-label: max(9px, calc(10.5 * var(--u)));
-    --note-title: max(12px, calc(16 * var(--u)));
-    --note-body: max(10px, calc(12 * var(--u)));
+    --note-label: max(9px, calc(10 * var(--u)));
+    --note-title: max(12px, calc(15 * var(--u)));
+    --note-body: max(10px, calc(11.5 * var(--u)));
   }
   .pinboard[data-count="0"], .pinboard[data-count="1"] { grid-template-columns: minmax(0, 0.6fr); justify-content: center; }
-  .note { padding: calc(15 * var(--u)) calc(12 * var(--u)) calc(6 * var(--u)); }
-  .note::before { width: calc(11 * var(--u)); height: calc(11 * var(--u)); top: calc(4 * var(--u)); }
+  .note { padding: calc(14 * var(--u)) calc(12 * var(--u)) calc(5 * var(--u)); }
+  .note::before { width: calc(10 * var(--u)); height: calc(10 * var(--u)); top: calc(3.5 * var(--u)); }
   .board-more { position: absolute; right: calc(8 * var(--u)); bottom: calc(-2 * var(--u)); font-size: max(10px, calc(12 * var(--u))); }
 
   /* The speech bubble, beside the person's head */
@@ -364,11 +365,13 @@ html.calm .poses[data-state="listening"] .ch-mic-glow { opacity: 0.8; transform:
   .answer-cards {
     position: absolute;
     left: calc(748 * var(--u)); bottom: calc(190 * var(--u));
-    width: max(236px, calc(292 * var(--u)));
+    width: max(232px, calc(284 * var(--u)));
   }
-  .has-cards .bubble { top: calc(352 * var(--u)); }
+  /* With papers on show, the bubble stands on top of the pile ("--pile" is its height). */
+  .has-cards .bubble { top: auto; bottom: calc(190 * var(--u) + var(--pile, 0px) + 14 * var(--u)); }
   .has-cards .bubble-say { -webkit-line-clamp: 2; }
-  .acard:first-child { max-height: max(150px, calc(196 * var(--u))); overflow-y: auto; transform: rotate(-0.7deg); }
+  .acard:first-child { max-height: max(150px, calc(180 * var(--u))); overflow-y: auto; transform: rotate(-0.7deg); }
+  .acard:nth-child(n + 4) { display: none; }                 /* three papers show; older ones wait under them */
   .acard:not(:first-child) { padding-bottom: 2px; transform: translateX(calc(6 * var(--u))) rotate(0.6deg); }
   .acard:not(:first-child) > :not(.acard-head) { display: none; }
   .acard:not(:first-child) .acard-head { margin-bottom: 2px; }
@@ -545,7 +548,7 @@ html[data-theme="light"] .obj { --focus: #0F2238; }
 .note {
   flex: 1; min-width: 0;
   position: relative;
-  display: flex; flex-direction: column; gap: 0.12em;
+  display: block;
   border: 0; border-radius: 2px;
   background: var(--note, #FBF7EC);
   color: #1B1B1B;
@@ -567,11 +570,11 @@ html[data-theme="light"] .obj { --focus: #0F2238; }
 .note[data-kind="done"] { --note: #CFE3F7; --pin: #0F2238; }
 .note[data-kind="refused"] { --note: #F7C9C0; --pin: #8A2E12; }
 .note[data-kind="empty"] { cursor: default; }
-.note-label { font-size: var(--note-label); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.note-label { display: block; font-size: var(--note-label); line-height: 1.4; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .note[data-kind="refused"] .note-label { color: #8A2E12; }
-.note-title { font-family: var(--display); font-size: var(--note-title); font-weight: 700; line-height: 1.08; flex: none;
+.note-title { font-family: var(--display); font-size: var(--note-title); font-weight: 700; line-height: 1.1; margin: 1px 0 2px;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.note[data-kind="done"] .note-title { font-size: calc(var(--note-title) * 1.35); line-height: 1; }
+.note[data-kind="done"] .note-title { font-size: calc(var(--note-title) * 1.4); line-height: 1; -webkit-line-clamp: 1; }
 .note-body { font-size: var(--note-body); line-height: 1.3;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* A new note drops onto the board. */
@@ -708,7 +711,7 @@ html[data-theme="light"] .obj { --focus: #0F2238; }
     --note-label: 10px; --note-title: 15.5px; --note-body: 12px;
   }
   .pinboard::-webkit-scrollbar { display: none; }
-  .pinboard li { flex: 0 0 150px; height: 96px; scroll-snap-align: start; }
+  .pinboard li { flex: 0 0 156px; height: 110px; scroll-snap-align: start; }
   .pinboard[data-count="0"] li { flex-basis: 100%; height: auto; }
   .note { padding: 15px 10px 6px; }
   .note::before { width: 10px; height: 10px; top: 4px; }
