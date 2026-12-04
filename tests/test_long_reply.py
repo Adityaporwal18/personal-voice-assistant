@@ -644,9 +644,11 @@ def chat(core, exchanges):
     source = Source(device="laptop", local=True)
     for n in range(1, exchanges + 1):
         core.brain.handle(f"question number {n}", source)
-    for worker in threading.enumerate():
-        if worker.name == "conversation-summary":
-            worker.join(5)
+        # The summary is written in the background. Wait for it after every exchange:
+        # on a busy laptop it was sometimes late, and the next request was then larger.
+        for worker in threading.enumerate():
+            if worker.name == "conversation-summary":
+                worker.join(5)
 
 
 def last_request(provider):
