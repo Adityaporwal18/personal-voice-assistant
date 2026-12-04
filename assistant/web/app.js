@@ -1292,6 +1292,16 @@ document.addEventListener("click", (event) => {
 const timeText = (seconds) => new Date(seconds * 1000).toLocaleString([], {
   day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
+// "Today", "Yesterday", or the date: the tab between two days on the Activity desk.
+function dayText(seconds) {
+  const day = new Date(seconds * 1000), today = new Date();
+  const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate())
+    - new Date(day.getFullYear(), day.getMonth(), day.getDate())) / 86400000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return day.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+}
+
 async function loadActivity() {
   const data = await run(() => api("/api/activity"));
   if (!data) return;
@@ -1320,14 +1330,23 @@ function renderActivity() {
   const filter = store.activityFilter;
   const shown = exchanges.reverse().filter((item) => (
     filter === "all" || item.actions.some((a) => a.status === filter)));
+  let lastDay = "";
   $("timeline").innerHTML = shown.length ? shown.map((item, index) => {
     const statuses = item.actions.map((a) => a.status);
     const mark = statuses.some((status) => status === "blocked" || status === "denied") ? "blocked"
       : statuses.includes("failed") ? "failed" : "";
-    return `
+    // The stamp on the sheet: what became of the request.
+    const stamp = mark === "blocked" ? "Refused" : mark === "failed" ? "Failed"
+      : statuses.includes("done") ? "Done" : statuses.includes("asked") ? "Asked" : "";
+    // A tab where a new day begins.
+    const day = dayText(item.ts);
+    const tab = day === lastDay ? "" : `<li class="day"><span>${esc(day)}</span></li>`;
+    lastDay = day;
+    return `${tab}
     <li class="${mark}" style="animation-delay: ${Math.min(index, 10) * 35}ms">
       <span class="node" title="${esc(item.actions[0]?.action.replaceAll("_", " ") || "conversation")}">${actionIcon(item.actions, mark)}</span>
       <div class="entry">
+        ${stamp ? `<span class="stamp stamp-${stamp.toLowerCase()}">${stamp}</span>` : ""}
         <div class="when">${esc(timeText(item.ts))} · ${esc(item.device)}${item.provider ? ` · ${esc(item.provider)}` : ""}</div>
         <div class="said">${esc(item.said)}</div>
         <div class="answer">${esc(item.reply)}</div>
@@ -1404,6 +1423,13 @@ async function startCamera() {
   resetCameraShot();
 }
 
+// The word on top of the viewfinder: off, live, looking, or a photo.
+const CAMERA_WORDS = { off: "Camera off", live: "Live", looking: "Looking", photo: "Photo" };
+function cameraStatus(status) {
+  $("viewfinder").dataset.status = status;
+  $("camera-status").textContent = CAMERA_WORDS[status];
+}
+
 function stopCamera() {
   cameraStream?.getTracks().forEach((track) => track.stop());
   cameraStream = null;
@@ -1418,6 +1444,7 @@ function resetCameraShot() {
   $("camera-scan").hidden = true;
   $("camera-again").hidden = true;
   $("camera-capture").disabled = false;
+  cameraStatus(cameraStream ? "live" : "off");
 }
 
 // Mark the chosen button in every "segmented" switch on the page.
@@ -1459,6 +1486,7 @@ async function askAboutPhoto(blob) {
   const answer = $("camera-answer");
   answer.hidden = true;
   $("camera-scan").hidden = false;                 // the scanning line, while it looks
+  cameraStatus("looking");
   $("camera-capture").disabled = true;
   getAudioContext();
   const form = new FormData();
@@ -1469,7 +1497,8 @@ async function askAboutPhoto(blob) {
   $("camera-scan").hidden = true;
   answer.textContent = result ? result.text : "I could not look at that photo.";
   answer.lang = result?.lang || "en";
-  answer.hidden = false;                           // the answer, drawn over the picture
+  answer.hidden = false;                           // the answer, on the paper slip under the camera
+  cameraStatus("photo");
   uiSound(result ? "done" : "error");
   // The same answer as a card on the Home screen, with the photo.
   if (result) addCard({ kind: "photo", image: URL.createObjectURL(blob), text: result.text, lang: result.lang });

@@ -525,3 +525,93 @@ def test_notes_and_cards_are_drawn_from_text_only():
     assert "scene.setHolding(any);" in script and "if (reply.ui?.clear_cards) clearCards();" in script
     css = styles()
     assert ".poses.pose-hold .ch-arm-hold" in css and "@keyframes note-drop" in css
+
+
+# --- 6. the other four screens ------------------------------------------------------------------------
+
+def all_styles() -> str:
+    return (WEB / "app.css").read_text() + (WEB / "scene.css").read_text()
+
+
+def screen(name: str) -> str:
+    page = (WEB / "index.html").read_text()
+    start = page.index(f'id="screen-{name}"')
+    end = page.find('<section class="screen"', start)
+    return page[start:end if end > 0 else len(page)]
+
+
+def test_every_other_screen_leads_back_to_the_study():
+    for name in ("activity", "camera", "security", "settings"):
+        part = screen(name)
+        back = re.search(r'<a class="back" href="#" data-screen="home">(.*?)</a>', part, re.S)
+        assert back and "Back to the study" in back.group(1) and "<kbd>H</kbd>" in back.group(1), name
+        assert part.index('class="back"') < part.index("<h1>"), name          # it is the first thing on the screen
+    assert ".back:hover, .back:focus-visible" in all_styles()
+
+
+def test_activity_is_a_desk_with_stamped_sheets():
+    script = (WEB / "app.js").read_text()
+    drawn = script[script.index("function renderActivity()"):script.index("function actionIcon(")]
+    # The stamp says what became of the request: refused wins over failed, failed over done.
+    assert 'const stamp = mark === "blocked" ? "Refused" : mark === "failed" ? "Failed"' in drawn
+    assert ': statuses.includes("done") ? "Done" : statuses.includes("asked") ? "Asked" : "";' in drawn
+    assert '<span class="stamp stamp-${stamp.toLowerCase()}">${stamp}</span>' in drawn
+    assert '<li class="day"><span>${esc(day)}</span></li>' in drawn            # a tab where a day begins
+    assert 'status === "blocked" || status === "denied"' in drawn              # refused by the gate, or by you
+    css = all_styles()
+    for rule in ("#screen-activity {", ".timeline::before", ".stamp {", ".stamp-refused", ".stamp-failed",
+                 ".timeline li.day span"):
+        assert rule in css, rule
+    assert "background-color: var(--desk-top);" in css
+
+
+def test_the_camera_screen_is_a_viewfinder_with_the_answer_on_a_slip():
+    part = screen("camera")
+    order = [part.index(piece) for piece in ('id="viewfinder"', 'id="camera-status"', 'id="camera-video"',
+                                             'class="vf-marks"', 'id="camera-answer"', 'id="camera-modes"')]
+    assert order == sorted(order)                       # the frame holds the picture, the slip comes under it
+    assert 'class="camera-answer slip" id="camera-answer" hidden' in part
+    assert 'id="camera-status" role="status"' in part   # the word on the camera is real text
+    for kept in ('id="camera-start"', 'id="camera-file"', 'id="camera-form"', 'id="camera-capture"',
+                 'id="camera-again"', 'data-setting="camera_language"', 'data-mode="identify"'):
+        assert kept in part, kept
+    script = (WEB / "app.js").read_text()
+    assert 'const CAMERA_WORDS = { off: "Camera off", live: "Live", looking: "Looking", photo: "Photo" };' in script
+    for call_ in ('cameraStatus("looking");', 'cameraStatus("photo");', 'cameraStatus(cameraStream ? "live" : "off");'):
+        assert call_ in script, call_
+    assert "answer.textContent = result ? result.text" in script             # never as HTML
+    css = all_styles()
+    for rule in (".viewfinder {", ".vf-marks i", ".slip {", ".slip::after", "html.calm .scan"):
+        assert rule in css, rule
+
+
+def test_security_is_a_wall_of_lockers_and_settings_a_drawer_of_folders():
+    security = screen("security")
+    for piece in ('id="card-voice"', 'id="card-face"', 'id="card-pin"', "Intruder alerts", "<h2>Devices</h2>",
+                  'id="voice-tag"', 'id="face-tag"', 'id="pin-tag"', 'id="intruder-tag"'):
+        assert piece in security, piece
+    settings = screen("settings")
+    # Every card is a locker or a folder: it needs its name on the door or the tab.
+    for part in (security, settings):
+        cards = re.findall(r'<article class="card[^"]*"[^>]*>\s*(<h2)?', part)
+        assert len(cards) >= 6 and all(cards), cards
+    assert 'id="card-character"' in settings and 'id="card-look"' in settings
+    css = all_styles()
+    for rule in ("#screen-security .card > h2::after", 'content: "No. " counter(locker);',
+                 "#screen-security .card > h2 .tag.on", "#screen-settings {",
+                 "#screen-settings .card > h2 {", "background: var(--drawer-in);"):
+        assert rule in css, rule
+
+
+def test_a_photo_question_and_its_answer_lie_on_one_sheet(data_dir, monkeypatch, tmp_path):
+    """Activity pairs an action with the request before it: the question is written first."""
+    from .test_vision import picture, seeing_core
+
+    core, _ = seeing_core(data_dir, "auto", None, answer="A mug.")
+    reply = browser(core).post("/api/vision", data={"mode": "describe"},
+                               files={"image": ("photo.jpg", picture(), "image/jpeg")})
+    assert reply.status_code == 200
+    asked = next(turn for turn in core.memory.recent_turns() if turn["role"] == "user")
+    done = core.log.recent()[0]
+    assert asked["text"] == "(photo: describe)" and done["action"] == "camera_describe"
+    assert asked["ts"] <= done["ts"]

@@ -366,9 +366,10 @@ def create_app(core, runtime=None) -> FastAPI:
                 speech.close()
             core.set_state("idle", who.device)
         provider = core.router.last_used
+        # The question first, then what was done for it: Activity shows them on one sheet.
+        core.memory.add_turn("user", question or f"(photo: {mode})", device=who.device)
         core.log.add(action_name, {"question": question}, "done", "answered from a photo",
                      provider, who.device)
-        core.memory.add_turn("user", question or f"(photo: {mode})", device=who.device)
         core.memory.add_turn("assistant", answer, provider, who.device)
         return {"text": answer, "provider": provider, "lang": lang}
 

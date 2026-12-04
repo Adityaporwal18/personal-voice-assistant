@@ -319,3 +319,13 @@ The sphere, the glass panels and the Cyan, Amber and Violet themes are gone. The
 - The padlock is closed when the voice lock is on and your voice is enrolled, the same rule the lock itself uses. Otherwise it hangs open.
 - Answer cards are papers the person holds up: three show, the newest open and two as headings. While the assistant speaks, the bubble stands on top of the pile. "Clear" takes the papers away, as before.
 - On a phone the pinboard is a strip of cork above the room with the notes in a row that scrolls sideways.
+
+### 6. The other four screens
+
+- The four screens are four more views of the same room. They keep every control they had; only the look changed.
+- Activity is the desk seen from above. Each request is a sheet of paper on a string, with a rubber stamp: Done, Refused (blocked by the safety gate, or cancelled by you), Failed, or Asked (still waiting for your yes or no). A yellow tab marks where a day begins.
+- Camera is the camera from the shelf: a dark body with a status light and the word "Camera off", "Live", "Looking" or "Photo", four corner marks over the picture, and the answer on a paper slip that comes out under it. Before, the answer was drawn over the picture and covered part of it.
+- Security is a wall of lockers and not a key board: each lock has several controls, and a locker door has room for them. Each door has a number and a tag that says whether the lock is on.
+- Settings is the open drawer: each section is a folder with its name on the tab, in four paper colours.
+- "Back to the study" is the first thing on each screen, and H does the same.
+- One fix that is not look: a photo question is now written to the history before its action, so Activity puts the "camera describe" action on the photo's own sheet. Before, it landed on the sheet of the request before it.

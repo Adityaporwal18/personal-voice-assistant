@@ -124,16 +124,28 @@
         <h1>Camera</h1>
         <p>Show something to the camera and ask about it.</p>
       </header>
-      <div class="camera-frame">
-        <video id="camera-video" playsinline muted></video>
-        <img id="camera-still" alt="The captured photo" hidden>
-        <div class="scan" id="camera-scan" aria-hidden="true" hidden></div>
-        <div class="camera-answer" id="camera-answer" hidden></div>
-        <div class="camera-empty" id="camera-empty">
-          <button class="btn primary" id="camera-start">Turn the camera on</button>
-          <label class="btn" for="camera-file">Choose a photo</label>
-          <input type="file" id="camera-file" accept="image/*" capture="environment" hidden>
+      <!-- The camera from the shelf: its viewfinder frames the live picture. -->
+      <div class="camera-stack">
+      <div class="viewfinder" id="viewfinder" data-status="off">
+        <div class="viewfinder-top">
+          <span class="vf-light" aria-hidden="true"></span>
+          <span class="vf-status" id="camera-status" role="status">Camera off</span>
+          <span class="vf-dial" aria-hidden="true"></span>
         </div>
+        <div class="camera-frame">
+          <video id="camera-video" playsinline muted></video>
+          <img id="camera-still" alt="The captured photo" hidden>
+          <div class="scan" id="camera-scan" aria-hidden="true" hidden></div>
+          <div class="vf-marks" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+          <div class="camera-empty" id="camera-empty">
+            <button class="btn primary" id="camera-start">Turn the camera on</button>
+            <label class="btn" for="camera-file">Choose a photo</label>
+            <input type="file" id="camera-file" accept="image/*" capture="environment" hidden>
+          </div>
+        </div>
+      </div>
+      <!-- The answer, on a paper slip that comes out under the camera. -->
+      <div class="camera-answer slip" id="camera-answer" hidden></div>
       </div>
       <div class="camera-modes" id="camera-modes">
         <button class="chip-btn active" data-mode="describe">Describe</button>
