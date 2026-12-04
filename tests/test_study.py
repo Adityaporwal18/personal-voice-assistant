@@ -269,3 +269,140 @@ def test_the_check_page_draws_every_combination_and_every_pose():
     for pose in ("is-blocked", "pose-shh", "is-puzzled", "pose-hold", "listening", "thinking", "speaking"):
         assert pose in page
     assert "elementsFromPoint" in page and "window.characterCheck" in page
+
+
+# --- 4. the window follows real time -------------------------------------------------------------
+
+import time
+
+from assistant.room import WEATHER_FRESH
+
+
+def scene_js(tmp_path, code: str):
+    """Run a few lines with the room's script and return what they give back."""
+    script = tmp_path / "scene_check.mjs"
+    script.write_text(f"import {{ phaseAt, lookAt, weatherKind, TIMES }} from {json.dumps(str(WEB / 'scene.js'))};\n"
+                      f"const result = (() => {{ {code} }})();\nconsole.log(JSON.stringify(result));\n")
+    return json.loads(subprocess.run(["node", str(script)], capture_output=True, text=True, check=True).stdout)
+
+
+def test_the_time_of_day_follows_the_clock(tmp_path):
+    hours = [0, 4.9, 5, 9.99, 10, 15.9, 16, 18.9, 19, 23.5]
+    phases = scene_js(tmp_path, f"return {json.dumps(hours)}.map(phaseAt);")
+    assert phases == ["night", "night", "morning", "morning", "day", "day", "sunset", "sunset", "night", "night"]
+    assert scene_js(tmp_path, "return TIMES;") == ["morning", "day", "sunset", "night"]
+
+
+def test_each_time_of_day_shows_what_the_brief_asks(tmp_path):
+    seen = scene_js(tmp_path, "return [7.5, 13, 17.5, 23].map((h) => lookAt(h));")
+    morning, day, sunset, night = seen
+    # Morning: a low sun and birds.
+    assert morning["birds"] == 1 and morning["sunShown"] == 1 and morning["sunY"] > 240 and morning["stars"] == 0
+    # Day: a high sun and a cloud.
+    assert day["cloud"] == 1 and day["birds"] == 0 and day["sunY"] < 160
+    # Sunset: an orange lower sky, and the sun down at the hills (their tops are near 300).
+    assert sunset["skyLow"] == "#F4A259" and sunset["sunY"] + 34 * sunset["sunScale"] > 296
+    # Night: the moon and the stars, no sun, and the strongest lamp glow.
+    assert night["stars"] == 1 and night["sunShown"] == 0
+    assert night["glow"] > sunset["glow"] > day["glow"] >= morning["glow"]
+    assert len({look["wall"] for look in seen}) == 4               # the wall changes too
+
+
+def test_one_time_of_day_blends_slowly_into_the_next(tmp_path):
+    """Minute by minute through a whole day: no colour and no sun ever jumps."""
+    steps = scene_js(tmp_path, """
+      const out = [];
+      for (let minute = 0; minute <= 24 * 60; minute++) {
+        const look = lookAt((minute / 60) % 24);
+        out.push([look.wall, look.wallLight, look.skyTop, look.skyLow, look.hills, look.sunX, look.sunY, look.sunShown, look.stars, look.glow]);
+      }
+      return out;""")
+
+    def far(a: str, b: str) -> int:
+        return max(abs(int(a[i:i + 2], 16) - int(b[i:i + 2], 16)) for i in (1, 3, 5))
+
+    for before, after in zip(steps, steps[1:]):
+        for k in range(5):
+            assert far(before[k], after[k]) <= 12, (before, after)          # of 255, per minute
+        if before[7] and after[7]:
+            assert abs(before[5] - after[5]) < 2 and abs(before[6] - after[6]) < 2
+        assert abs(before[8] - after[8]) < 0.06 and abs(before[9] - after[9]) < 0.02
+    # Half an hour before a change the old colours are still whole; at the change they are half way.
+    at = scene_js(tmp_path, "return [9.5, 10, 10.5].map((h) => lookAt(h).skyTop);")
+    assert at[0] == "#BFDDF2" and at[2] == "#8CC4EE" and at[1] not in (at[0], at[2])
+
+
+def test_the_words_of_the_weather_action_become_weather_in_the_window(tmp_path):
+    from assistant.actions import web
+
+    skies = sorted(set(web.WMO_SKY.values())) if hasattr(web, "WMO_SKY") else []
+    words = ["clear sky", "mostly clear", "partly cloudy", "cloudy", "fog", "light drizzle", "heavy rain",
+             "rain showers", "snow", "snow showers", "thunderstorm with hail", "", *skies]
+    kinds = scene_js(tmp_path, f"return {json.dumps(words)}.map(weatherKind);")
+    assert kinds[:12] == ["clear", "partly", "partly", "cloud", "fog", "rain", "rain", "rain", "snow",
+                          "snow", "storm", ""]
+    assert all(kind in ("clear", "partly", "cloud", "fog", "rain", "snow", "storm") for kind in kinds[12:])
+    css = styles()
+    for rule in ('[data-weather="rain"] .sc-rain', '[data-weather="snow"] .sc-snow', '[data-weather="fog"] .sc-fog',
+                 '[data-weather="cloud"] .sc-overcast', '[data-weather="partly"] .sc-cloud'):
+        assert rule in css, rule
+
+
+def weather_event(core, place: str, sky: str) -> None:
+    core.events.publish("action", action="weather", status="done", message=f"Weather for {place}.",
+                        card={"kind": "weather", "place": place, "temp": 21, "sky": sky})
+
+
+def test_the_window_shows_a_recent_weather_report_for_the_home_city(data_dir, monkeypatch, tmp_path):
+    FakeLaptop(monkeypatch, tmp_path)
+    core, _ = make_core(data_dir)
+    core.settings.set("home_city", "Kanpur")
+    assert core.room.weather() is None                                  # nothing is known yet
+    weather_event(core, "Kanpur, India", "light rain")
+    assert core.room.weather()["sky"] == "light rain"
+    weather_event(core, "London, United Kingdom", "fog")                # only asked about: not our window
+    assert core.room.weather()["sky"] == "light rain"
+    board = browser(core).get("/api/board").json()
+    assert board["weather"]["sky"] == "light rain" and board["weather"]["place"] == "Kanpur, India"
+    # After three hours the report is old, and the window shows the plain sky again.
+    later = time.time() + WEATHER_FRESH + 60
+    assert core.room.weather(now=later) is None
+    assert browser(core, token="").get("/api/board").status_code == 401  # the board needs the token too
+
+
+def test_the_room_can_be_kept_at_one_time_of_day(data_dir, monkeypatch, tmp_path):
+    FakeLaptop(monkeypatch, tmp_path)
+    core, _ = make_core(data_dir)
+    app = create_app(core)
+    laptop = browser(core, app=app)
+    assert laptop.get("/api/state").json()["look"]["scene_time"] == "auto"
+    events = []
+    core.events.subscribe(events.append)
+    for choice in ("morning", "day", "sunset", "night", "auto"):
+        assert laptop.put("/api/settings", json={"scene_time": choice}).status_code == 200
+        assert laptop.get("/api/state").json()["look"]["scene_time"] == choice
+        assert [e for e in events if e["type"] == "settings"][-1]["look"]["scene_time"] == choice
+    assert laptop.put("/api/settings", json={"scene_time": "noon"}).status_code == 400
+    phone, _ = pair_phone(core, app)
+    assert phone.put("/api/settings", json={"scene_time": "night"}).status_code == 200
+    page = (WEB / "index.html").read_text()
+    look = page[page.index('id="card-look"'):]
+    look = look[:look.index("</article>")]
+    assert 'data-setting="scene_time"' in look
+    for choice in ("auto", "morning", "day", "sunset", "night"):
+        assert f'data-value="{choice}"' in look
+    assert 'scene.setTimeMode(store.look.scene_time || "auto")' in (WEB / "app.js").read_text()
+
+
+def test_the_wall_clock_shows_the_laptops_time(data_dir, monkeypatch, tmp_path):
+    FakeLaptop(monkeypatch, tmp_path)
+    core, _ = make_core(data_dir)
+    system = browser(core).get("/api/system").json()
+    assert abs(system["time"] - time.time()) < 5
+    assert system["zone"] == time.localtime().tm_gmtoff               # a phone shows the laptop's time
+    script, css, scene = (WEB / "app.js").read_text(), styles(), (WEB / "scene.js").read_text()
+    assert "scene.setClock(store.clockOffset, system.zone)" in script
+    for hand in ("sc-hand-hour", "sc-hand-min", "sc-hand-sec"):
+        assert hand in scene and hand in css
+    assert re.search(r"\.sc-hand-sec \{[^}]*animation: sc-tick 60s linear infinite", css)   # the second hand moves
+    assert "--hour-turn" in scene and "--minute-turn" in scene

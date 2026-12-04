@@ -11,18 +11,19 @@
 import { characterSvg, cleanLook } from "./character.js";
 
 // How the room looks at each time of day. "wall" is the dark room, "wallLight"
-// the light room. Kept as plain JSON: a test reads this block and checks that
+// the light room. "metal" is the lamp's arm and the radio's aerial in the dark
+// room: at night they are lighter than the wall, or they could not be seen. Kept as plain JSON: a test reads this block and checks that
 // text stays readable on every wall colour.
 /* LOOKS-START */
 const LOOKS = {
   "morning": {"wall": "#2F5F86", "wallLight": "#D3E4F0", "skyTop": "#BFDDF2", "skyLow": "#FFE3B0",
-              "hills": "#3E7B5E", "sun": "#FFE07A", "stars": 0, "birds": 1, "cloud": 0, "glow": 0.26, "hour": 7.5},
+              "hills": "#3E7B5E", "sun": "#FFE07A", "metal": "#0F2238", "stars": 0, "birds": 1, "cloud": 0, "glow": 0.26, "hour": 7.5},
   "day":     {"wall": "#2B5A80", "wallLight": "#E2ECF2", "skyTop": "#8CC4EE", "skyLow": "#CDE8FA",
-              "hills": "#3E8E5A", "sun": "#FFE07A", "stars": 0, "birds": 0, "cloud": 1, "glow": 0.28, "hour": 14.5},
+              "hills": "#3E8E5A", "sun": "#FFE07A", "metal": "#0F2238", "stars": 0, "birds": 0, "cloud": 1, "glow": 0.28, "hour": 14.5},
   "sunset":  {"wall": "#1F3A5F", "wallLight": "#F0D6BC", "skyTop": "#7A9CC6", "skyLow": "#F4A259",
-              "hills": "#2F5D50", "sun": "#FFD27A", "stars": 0, "birds": 0, "cloud": 0, "glow": 0.38, "hour": 17.5},
+              "hills": "#2F5D50", "sun": "#FFD27A", "metal": "#0A1626", "stars": 0, "birds": 0, "cloud": 0, "glow": 0.38, "hour": 17.5},
   "night":   {"wall": "#142640", "wallLight": "#AAB9CF", "skyTop": "#0B1730", "skyLow": "#1B2B4F",
-              "hills": "#12261F", "sun": "#FFD27A", "stars": 1, "birds": 0, "cloud": 0, "glow": 0.52, "hour": 0}
+              "hills": "#12261F", "sun": "#FFD27A", "metal": "#4C6C99", "stars": 1, "birds": 0, "cloud": 0, "glow": 0.52, "hour": 0}
 };
 /* LOOKS-END */
 
@@ -149,12 +150,12 @@ const PARTS = {
     + `<rect x="1062" y="296" width="52" height="44" rx="8" fill="#D9A441"/><circle cx="1088" cy="316" r="5" fill="#1F3A5F"/><rect x="1086" y="318" width="4" height="10" rx="2" fill="#1F3A5F"/></g>`,
   plant: `<g class="sc-plant"><g fill="#3E8E5A"><ellipse cx="1178" cy="278" rx="10" ry="30"/><ellipse cx="1160" cy="288" rx="9" ry="24" transform="rotate(-30 1160 288)"/><ellipse cx="1196" cy="288" rx="9" ry="24" transform="rotate(30 1196 288)"/></g><path d="M1152 306 h52 l-6 34 h-40Z" fill="#D98E5F"/></g>`,
   lamp: `<g class="sc-lamp"><polygon class="sc-cone" points="422,394 468,410 830,580 470,580"/>`
-    + `<rect x="372" y="568" width="76" height="12" rx="6" fill="#0F2238"/>`
-    + `<path d="M410 568 L372 440 L436 384" fill="none" stroke="#0F2238" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>`
+    + `<rect class="sc-metal-fill" x="372" y="568" width="76" height="12" rx="6"/>`
+    + `<path class="sc-metal" d="M410 568 L372 440 L436 384" fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>`
     + `<path class="sc-shade" d="M428 356 L482 380 L470 412 L410 388Z" fill="#E4572E"/>`
     + `<circle class="sc-bulb" cx="444" cy="402" r="8"/></g>`,
   papers: `<g class="sc-papers"><rect x="96" y="562" width="170" height="18" fill="#FBF7EC"/><rect x="104" y="548" width="170" height="16" fill="#E2DAC6"/><rect x="92" y="534" width="170" height="16" fill="#FBF7EC" transform="rotate(-2 177 542)"/></g>`,
-  radio: `<g class="sc-radio"><path d="M1174 496 L1210 430" stroke="#0F2238" stroke-width="4" stroke-linecap="round"/>`
+  radio: `<g class="sc-radio"><path class="sc-metal" d="M1174 496 L1210 430" stroke-width="4" stroke-linecap="round"/>`
     + `<rect x="1040" y="496" width="150" height="84" rx="12" fill="#D9A441"/>`
     + `<circle cx="1085" cy="538" r="26" fill="#0F2238"/><circle cx="1085" cy="538" r="9" fill="#D9A441"/>`
     + `<rect x="1126" y="516" width="48" height="8" rx="4" fill="#0F2238"/><circle cx="1150" cy="552" r="10" fill="#0F2238"/>`
@@ -163,7 +164,7 @@ const PARTS = {
     + `<g transform="rotate(8 1226 466)"><rect x="1198" y="452" width="56" height="28" rx="5" fill="#E4572E"/>`
     + `<path d="M1210 462 h5 l6 -5 v18 l-6 -5 h-5Z" fill="#FBF7EC"/>`
     + `<path d="M1229 460 l9 12 M1238 460 l-9 12" stroke="#FBF7EC" stroke-width="2.6" stroke-linecap="round"/></g></g></g>`,
-  mug: `<g class="sc-mug"><g fill="none" stroke="#FBF7EC" stroke-width="3" stroke-linecap="round"><path class="sc-steam" d="M304 524 q-6 -10 0 -20"/><path class="sc-steam b" d="M320 524 q6 -10 0 -20"/></g>`
+  mug: `<g class="sc-mug"><g class="sc-steams" fill="none" stroke-width="3" stroke-linecap="round"><path class="sc-steam" d="M304 524 q-6 -10 0 -20"/><path class="sc-steam b" d="M320 524 q6 -10 0 -20"/></g>`
     + `<rect x="290" y="536" width="44" height="44" rx="6" fill="#FBF7EC"/><path d="M334 548 q18 8 0 22" fill="none" stroke="#FBF7EC" stroke-width="6"/></g>`,
   desk: `<g class="sc-desk"><rect x="-400" y="580" width="2080" height="34" fill="#B9773F"/><rect x="-400" y="614" width="2080" height="186" fill="#6E4421"/></g>`,
   drawer: `<g class="sc-drawer"><rect x="1010" y="640" width="210" height="110" rx="6" fill="none" stroke="#B9773F" stroke-width="3"/><circle cx="1115" cy="672" r="8" fill="#B9773F"/></g>`,
@@ -360,6 +361,7 @@ export class Scene {
     set("--sky-low", look.skyLow);
     set("--hills", look.hills);
     set("--sun", look.sun);
+    set("--metal", this.light ? "#0F2238" : look.metal);
     set("--sun-x", `${look.sunX.toFixed(1)}px`);
     set("--sun-y", `${look.sunY.toFixed(1)}px`);
     set("--sun-scale", look.sunScale.toFixed(3));

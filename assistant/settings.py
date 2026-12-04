@@ -72,6 +72,9 @@ DEFAULTS: dict[str, object] = {
     "light_theme": False,
     "reduce_motion": False,
     "ui_sounds": True,
+    # The time of day in the room: auto follows the laptop's clock, or one
+    # of morning, day, sunset and night to keep it there.
+    "scene_time": "auto",
     # The person at the desk: outfit, colours, hair, face shape and extras.
     "char_outfit": "sweater",
     "char_outfit_colour": "#F4A259",
@@ -114,6 +117,7 @@ CHOICES: dict[str, set] = {
     "ai_mode": {"auto", "paid", "free", "offline"},
     "voice_en": {"af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george"},
     "voice_hi": {"hf_alpha", "hf_beta", "hm_omega", "hm_psi"},
+    "scene_time": {"auto", "morning", "day", "sunset", "night"},
     "char_outfit": {"sweater", "tshirt", "shirt", "hoodie"},
     "char_hair": {"short", "long", "bun", "curly", "none"},
     "char_hair_colour": {"#1B1B1B", "#4A2F1B", "#8A3B1E", "#C9A45C", "#9AA3AF"},
@@ -207,6 +211,11 @@ class Settings:
         if key == "wake_sounds_like" and value and not SOUNDS_PATTERN.match(value):
             raise SettingsError("Use plain English words only, for example: saw tea")
         return value
+
+    def look(self) -> dict[str, object]:
+        """How the room is shown: light or dark, moving or still, sounds, and the time of day."""
+        return {"light": bool(self.get("light_theme")), "calm": bool(self.get("reduce_motion")),
+                "sounds": bool(self.get("ui_sounds")), "scene_time": str(self.get("scene_time"))}
 
     def character(self) -> dict[str, object]:
         """The look of the person at the desk, as the page draws it."""

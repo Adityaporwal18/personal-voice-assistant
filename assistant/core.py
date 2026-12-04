@@ -21,6 +21,7 @@ from .memory import Memory
 from .providers import Router, default_providers, is_online
 from .safety import Gate
 from .routines import Routines
+from .room import Room
 from .scheduler import Scheduler
 from .screen_context import ScreenContext
 from .security import Security
@@ -67,6 +68,10 @@ class Core:
 
         # Reminders, alarms and timers. The checking thread starts with the server.
         self.scheduler = Scheduler(self)
+
+        # What the room on the home screen shows from real data: the notes on
+        # the pinboard and the weather in the window.
+        self.room = Room(self)
 
         # Filled in later by the part that needs hardware.
         self.camera = None

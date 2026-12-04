@@ -108,9 +108,7 @@ def publish_settings(core) -> None:
     """Tell the app that something shown on the Home screen has changed."""
     core.events.publish("settings", name=core.settings.name,
                         mode=core.settings.effective_mode,
-                        look={"light": bool(core.settings.get("light_theme")),
-                              "calm": bool(core.settings.get("reduce_motion")),
-                              "sounds": bool(core.settings.get("ui_sounds"))},
+                        look=core.settings.look(),
                         character=core.settings.character(),
                         silent=bool(core.settings.get("silent_mode")),
                         mic_muted=bool(core.settings.get("mic_muted")))

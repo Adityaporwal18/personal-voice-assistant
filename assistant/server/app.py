@@ -41,6 +41,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 # Settings a paired phone may change. Everything else needs the laptop.
 PHONE_SETTINGS = {"ai_mode", "private_mode", "light_theme", "reduce_motion", "ui_sounds",
+                  "scene_time",
                   "language", "voice_en", "voice_hi",
                   "voice_speed", "home_city", "extra_words", "camera_language", "silent_mode",
                   "contacts",
@@ -166,8 +167,7 @@ def create_app(core, runtime=None) -> FastAPI:
             "private_mode": settings.get("private_mode"),
             "silent_mode": settings.get("silent_mode"),
             "mic_muted": settings.get("mic_muted"),
-            "look": {"light": settings.get("light_theme"), "calm": settings.get("reduce_motion"),
-                     "sounds": settings.get("ui_sounds")},
+            "look": settings.look(),
             "character": settings.character(),
             "state": core.state_of(who.device),
             "device": {"id": who.device, "name": who.name, "local": who.local},
@@ -379,6 +379,11 @@ def create_app(core, runtime=None) -> FastAPI:
         names = {"laptop": "Laptop", **{d["id"]: d["name"] for d in core.security.devices.list()}}
         return {"turns": core.memory.recent_turns(80), "actions": core.log.recent(150),
                 "devices": names}
+
+    @app.get("/api/board")
+    def board(who: Client = Depends(client)):
+        """What the room shows from real data: the notes on the pinboard, the weather in the window."""
+        return {**core.room.notes(), "weather": core.room.weather()}
 
     @app.get("/api/settings")
     def get_settings(who: Client = Depends(client)):

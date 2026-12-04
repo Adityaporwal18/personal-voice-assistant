@@ -105,6 +105,8 @@ async function start() {
   routeFromHash();
   connect();
   refreshSystem();
+  loadBoard();
+  setInterval(loadBoard, 120000);
   setInterval(refreshSystem, 5000);
   setInterval(tickClock, 1000);
   tickClock();
@@ -142,6 +144,7 @@ function applyLook(look) {
   root.classList.toggle("calm", isCalm());
   scene.setCalm(isCalm());
   scene.setLight(store.look.light);
+  scene.setTimeMode(store.look.scene_time || "auto");      // follow the clock, or one fixed time of day
   $("theme-color").content = scene.wall;
 }
 systemCalm.addEventListener("change", () => applyLook());
@@ -227,6 +230,7 @@ function onEvent(event) {
     case "action":
       // Chips are drawn from the final reply. A card is shown as soon as its
       // action is done, and a refused action makes the person shake their head.
+      boardSoon();                 // the pinboard and the window show what happened, on every device
       if (!mine(event)) break;
       if (event.card) { addCard(event.card); store.cardsThisExchange += 1; }
       if (event.status === "blocked" || event.status === "denied") showBlocked(event.message);
@@ -245,7 +249,8 @@ function onEvent(event) {
       break;
     case "reminder":
       toast(event.text);
-      notice(event.text);
+      notice(event.text, false);
+      boardSoon();
       break;
     case "status":
       if (store.info) { store.info.parts = event; renderParts(); }
@@ -1098,6 +1103,27 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") stopEverything();
 });
 
+// --- the room's real data: the weather in the window (and the notes on the pinboard) ---------------
+
+// What the laptop knows for the room. Asked for at the start, after every
+// action, and every two minutes (a weather report is shown for three hours).
+async function loadBoard() {
+  if (store.stopped || !store.token) return;
+  let board;
+  try { board = await api("/api/board"); } catch { return; }
+  // Rain, snow, fog or clouds in the window, when the weather action reported them lately.
+  scene.setWeather(board.weather ? board.weather.sky : "");
+  renderBoard(board);
+}
+
+let boardTimer = null;
+function boardSoon() {
+  clearTimeout(boardTimer);
+  boardTimer = setTimeout(loadBoard, 500);
+}
+
+function renderBoard() { /* the notes: see "the pinboard" */ }
+
 // --- the status line ---------------------------------------------------------------------------------
 
 function tickClock() {
@@ -1718,9 +1744,9 @@ async function saveSetting(key, value) {
     applyIdentity(result.settings.assistant_name);
     if (store.info) store.info.name = result.settings.assistant_name;
   }
-  if (["light_theme", "reduce_motion", "ui_sounds"].includes(key)) {
+  if (["light_theme", "reduce_motion", "ui_sounds", "scene_time"].includes(key)) {
     applyLook({ light: result.settings.light_theme, calm: result.settings.reduce_motion,
-      sounds: result.settings.ui_sounds });
+      sounds: result.settings.ui_sounds, scene_time: result.settings.scene_time });
   }
   if (key.startsWith("char_")) applyCharacter(characterFrom(result.settings));
   return result;

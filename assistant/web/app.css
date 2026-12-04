@@ -482,6 +482,9 @@ table.log td.status-done { color: var(--green-dark); font-weight: 600; }
 }
 .nav-icon { height: 24px; display: grid; place-items: center; }
 .nav-icon svg { height: 24px; width: auto; max-width: 44px; display: block; overflow: visible; }
+/* In the bar the lamp's arm and the aerial take the colour of the label, so they show on the dark bar. */
+.nav-btn .sc-metal { stroke: currentColor; }
+.nav-btn .sc-metal-fill { fill: currentColor; }
 .nav-btn:hover { background: #1F3A5F; }
 .nav-btn.active { background: var(--paper); color: var(--ink); }
 @media (max-width: 420px) { .nav-btn { width: 56px; } }
@@ -510,6 +513,18 @@ table.log td.status-done { color: var(--green-dark); font-weight: 600; }
 .gate-box p { color: var(--ink-soft); }
 .gate-box .row { justify-content: center; }
 .gate-box input { flex: 1; min-width: 0; }
+
+/* --- a note from the pinboard, opened --------------------------------------------------------- */
+
+.note-dialog { width: min(440px, calc(100vw - 24px)); border-top: 10px solid var(--note-edge, var(--teal)); }
+.note-dialog[data-kind="reminder"] { --note-edge: #D9A441; }
+.note-dialog[data-kind="done"] { --note-edge: #4A6FA5; }
+.note-dialog[data-kind="refused"] { --note-edge: #E4572E; }
+.note-kind { margin: 0 0 4px; font-size: 0.78rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-soft); }
+.note-dialog[data-kind="refused"] .note-kind { color: var(--red-dark); }
+.note-dialog h1 { font-size: 1.5rem; margin: 0 0 10px; overflow-wrap: anywhere; }
+.note-body { display: grid; gap: 6px; max-height: 46vh; overflow-y: auto; margin-bottom: 16px; }
+.note-body p { margin: 0; overflow-wrap: anywhere; }
 
 /* --- the character editor (Settings) ---------------------------------------------------------- */
 

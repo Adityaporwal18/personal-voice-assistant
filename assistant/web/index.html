@@ -276,6 +276,12 @@
           <div class="row">
             <label class="switch"><input type="checkbox" id="set-light_theme"><span></span>Light room (off: dark room)</label>
           </div>
+          <div class="field"><span id="scene-time-label">Time of day in the room</span>
+            <span class="segmented" data-setting="scene_time" role="group" aria-labelledby="scene-time-label">
+              <button type="button" data-value="auto">Follow the clock</button><button type="button" data-value="morning">Morning</button><button type="button" data-value="day">Day</button><button type="button" data-value="sunset">Sunset</button><button type="button" data-value="night">Night</button>
+            </span>
+          </div>
+          <p class="hint">With "Follow the clock" the sky in the window and the wall change with the laptop's time: morning from 5, day from 10, sunset from 16, night from 19. The other choices keep the room at one time of day.</p>
           <div class="row">
             <label class="switch"><input type="checkbox" id="set-reduce_motion"><span></span>Reduce motion</label>
           </div>

@@ -297,3 +297,13 @@ The sphere, the glass panels and the Cyan, Amber and Violet themes are gone. The
 - Every part of the head is placed from the shape of the head, so each hair style fits each face. Lines on the outfit turn dark on a light colour and light on a dark one. The rims of the glasses turn light on very dark skin, and the mouth turns light on a dark beard.
 - The check page (`characters.html`, linked from the panel) draws all 4 outfits x 5 hair styles x 3 faces, once for each of the 8 sets of extras, and every pose: 512 drawings. It checks each one in the browser: eyes, brows, mouth, headset and microphone must not be covered, nothing may leave the picture, and the cap must end above the brows.
 - Found with it and fixed: on the round face the sides of the cap came down over the brows. Also changed after looking at the sheets: the hood of the hoodie now lies on the shoulders (raised, some hair styles stuck out through it), the cap is yellow (dark blue was lost against the wall), a bun moves low to the side under a cap, and the finger of the silent pose has an edge so it shows on a face of the same colour.
+
+### 4. The window follows real time
+
+- Morning is 5 to 10, day 10 to 16, sunset 16 to 19, night 19 to 5. Each change is blended over one hour, half before and half after the change, so at 9:30 the room is still morning and at 10:30 it is fully day. The page works the colours out once a minute and the browser fades each small step over 2.5 seconds, so nothing is seen to jump. The sun and the moon move along a path through the window the whole time.
+- The time is the laptop's, also on a phone: the page asks the laptop for its clock and time zone. So the window and the wall clock on the phone match the laptop.
+- The wall clock always shows the real time, also when the room is kept at one time of day.
+- "Time of day in the room" in Settings, Look: Follow the clock, or Morning, Day, Sunset, Night to keep the room there.
+- Weather in the window: the laptop remembers the last weather report for three hours (in memory only, so it is gone after a restart). Only a report for the home city counts, because the window looks out on your town, not on a city you only asked about. Rain, snow, fog, clouds and storms are drawn over the sky of the current time of day.
+- At night the lamp's arm and the radio's aerial are drawn lighter than the wall. In their day colour they could not be seen on the night wall, and the lamp is a button.
+- The light room has its own wall colour for each time of day (a pale blue by day, a warm tone at sunset, a grey blue at night), with dark text.
